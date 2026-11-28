@@ -3,7 +3,7 @@
 const clonar = (v) => structuredClone(v);
 export function crearIDB() {
   const bases = new Map();
-  const idb = { bases, falla: { abrir: false, agregar: false }, aperturas: 0 };
+  const idb = { bases, falla: { abrir: false, agregar: false, borrar: false }, aperturas: 0 };
   idb.open = (nombre, version) => {
     const rq = { result: null, error: null };
     idb.aperturas++;
@@ -27,7 +27,8 @@ export function crearIDB() {
           tx.objectStore = () => ({
             add: (v) => op((r) => { if (idb.falla.agregar) throw new Error('No se pudo guardar (simulado)'); const fila = { ...clonar(v), id: ++alm.seq }; alm.filas.push(fila); r.result = fila.id; }),
             getAll: () => op((r) => { r.result = clonar(alm.filas); }),
-            clear: () => op(() => { alm.filas.length = 0; })
+            clear: () => op(() => { alm.filas.length = 0; }),
+            delete: (id) => op(() => { if (idb.falla.borrar) throw new Error('No se pudo borrar (simulado)'); const i = alm.filas.findIndex((f) => f.id === id); if (i >= 0) alm.filas.splice(i, 1); })
           });
           setTimeout(() => { if (!tx.error) tx.oncomplete?.(); }, 5);
           return tx;

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {
   instanteALocal, localAInstante, fechaDeInstante, horaTexto, etiquetaInstante, limitesDelDia, minutosEntre, formatoDuracion,
   duracionMin, sesionAbierta, validarSesion, formularioDeSesion, decidirInicio, decidirFin,
-  resumenDia, MAX_HORAS, MAX_NOTA
+  resumenDia, decidirFinConToque, MAX_HORAS, MAX_NOTA
 } from '../js/core/sueno.js';
 import { traducirError } from '../js/core/gym.js';
 
@@ -180,4 +180,48 @@ test('traducirError: mensajes de sueño en español, el resto no cambia', () => 
   assert.match(traducirError({ code: '23514', message: 'new row for relation "sleep_sessions" violates check constraint "sleep_sessions_fin_ck"' }), /posterior al inicio.*24 horas/);
   assert.equal(traducirError({ code: '23505', message: 'duplicate key value violates unique constraint "foods_nombre_uq"' }), 'Ya existe un alimento con ese nombre.');
   assert.equal(traducirError({ code: '23514', message: 'violates check constraint "otra_ck"' }), 'violates check constraint "otra_ck"');
+});
+
+test('decidirFinConToque: cierra el registro con la hora EXACTA del toque', () => {
+  const abierta = { id: 'a1', kind: 'night', started_at: '2026-03-11T02:40:00Z', ended_at: null };     // 10/3 23:40
+  const toque = { id: 7, iso: '2026-03-11T10:12:30.456Z', tag: 'giro180-sueno', datos: { sesionId: 'a1' } };   // 11/3 07:12:30
+  const r = decidirFinConToque({ sesion: abierta, toque, ahora: '2026-03-11T15:00:00Z' });
+  assert.equal(r.accion, 'cerrar');
+  assert.equal(r.ended_at, '2026-03-11T10:12:30.456Z');                                                // no «ahora»: la hora del toque
+  assert.equal(r.minutos, 453);                                                                         // 7 h 32 min 30,456 s -> 452,51 min -> 453
+  assert.equal(r.mensaje, 'Registrado desde el aviso: te levantaste a las 07:12 (dormiste 7 h 33 min).');
+  const siesta = { id: 's1', kind: 'nap', started_at: '2026-03-11T18:00:00Z', ended_at: null };
+  const rs = decidirFinConToque({ sesion: siesta, toque: { iso: '2026-03-11T18:45:00Z', datos: { sesionId: 's1' } }, ahora: '2026-03-11T19:00:00Z' });
+  assert.equal(rs.mensaje, 'Registrado desde el aviso: terminaste la siesta a las 15:45 (la siesta duró 45 min).');
+  assert.equal(decidirFinConToque({ sesion: abierta, toque: { iso: toque.iso }, ahora: '2026-03-11T15:00:00Z' }).accion, 'cerrar');   // sin id en el aviso: se acepta
+});
+
+test('decidirFinConToque: descarta lo que no corresponde y no inventa horas', () => {
+  const abierta = { id: 'a1', kind: 'night', started_at: '2026-03-11T02:40:00Z', ended_at: null };
+  const ahora = '2026-03-11T15:00:00Z';
+  const d = (toque, sesion = abierta) => decidirFinConToque({ sesion, toque, ahora });
+  const buenIso = '2026-03-11T10:00:00Z';
+  assert.match(d({ iso: 'basura' }).mensaje, /hora inválida/);
+  assert.match(d(null).mensaje, /hora inválida/);
+  assert.equal(d({ iso: buenIso }, null).accion, 'ignorar');
+  assert.match(d({ iso: buenIso }, null).mensaje, /ya no corresponde a un registro en curso/);
+  assert.match(d({ iso: buenIso }, { ...abierta, ended_at: '2026-03-11T09:00:00Z' }).mensaje, /ya no corresponde/);   // ya cerrado a mano
+  assert.match(d({ iso: buenIso, datos: { sesionId: 'otro' } }).mensaje, /era de otro registro/);
+  assert.match(d({ iso: '2026-03-11T02:40:00Z' }).mensaje, /anterior al inicio/);                                  // justo al inicio: no
+  assert.match(d({ iso: '2026-03-11T01:00:00Z' }).mensaje, /anterior al inicio/);
+  assert.match(d({ iso: '2026-03-11T15:02:00Z' }).mensaje, /en el futuro/);                                         // más de un minuto adelantado
+  assert.equal(d({ iso: '2026-03-11T15:00:50Z' }).accion, 'cerrar');                                                // un minuto de tolerancia
+  for (const x of [d({ iso: 'basura' }), d({ iso: buenIso }, null), d({ iso: buenIso, datos: { sesionId: 'otro' } })]) {
+    assert.equal(x.ended_at, null); assert.equal(x.minutos, null);
+  }
+});
+
+test('decidirFinConToque: más de 24 horas desde el inicio pide corregir a mano (la base no lo aceptaría)', () => {
+  const abierta = { id: 'a1', kind: 'night', started_at: '2026-03-10T02:40:00Z', ended_at: null };       // 9/3 23:40
+  const justo = decidirFinConToque({ sesion: abierta, toque: { iso: '2026-03-11T02:40:00Z' }, ahora: '2026-03-11T03:00:00Z' });
+  assert.equal(justo.accion, 'cerrar');                                                                   // 24 h justas se aceptan
+  const largo = decidirFinConToque({ sesion: abierta, toque: { iso: '2026-03-11T02:41:00Z' }, ahora: '2026-03-11T03:00:00Z' });
+  assert.equal(largo.accion, 'corregir');
+  assert.equal(largo.ended_at, null);
+  assert.match(largo.mensaje, /Tocaste el aviso \(10\/3 23:41\), pero pasaron más de 24 horas desde que empezó \(9\/3 23:40\)\. Usá «Corregir»/);
 });

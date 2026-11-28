@@ -6,11 +6,13 @@
 // - resumenToques: texto de los toques que el service worker guardó (la hora se captura en el instante del toque).
 // DB_AVISOS es el nombre de la base local (IndexedDB) donde sw.js guarda los toques; sw.js repite estos valores y una prueba
 // verifica que coincidan.
-import { formatoDuracion, horaSegundos } from './sueno.js';
+import { formatoDuracion, horaSegundos, horaTexto } from './sueno.js';
 
 export const DB_AVISOS = { nombre: 'giro180-avisos', version: 1, almacen: 'toques' };
 export const TAG_PRUEBA = 'giro180-prueba';
 export const URL_AVISOS = './#/vida/avisos';
+export const TAG_SUENO = 'giro180-sueno';
+export const URL_SUENO = './#/vida/sueno';
 export const ESPERA_PRUEBA_SEG = 20;
 
 // ---------- diagnóstico ----------
@@ -86,7 +88,7 @@ export function formatoHace(ahoraISO, iso) {
   return seg < 60 ? `hace ${seg} s` : `hace ${formatoDuracion(Math.round(seg / 60))}`;
 }
 
-const etiquetaTag = (tag) => (tag === TAG_PRUEBA ? 'aviso de prueba' : tag || 'sin etiqueta');
+const etiquetaTag = (tag) => (tag === TAG_PRUEBA ? 'aviso de prueba' : tag === TAG_SUENO ? 'aviso del sueño (pendiente de registrar)' : tag || 'sin etiqueta');
 
 // Los más recientes primero, hasta max líneas: «07:12:03 · aviso de prueba · hace 2 min».
 export function resumenToques(toques, ahoraISO, max = 5) {
@@ -95,4 +97,26 @@ export function resumenToques(toques, ahoraISO, max = 5) {
     .sort((x, y) => msDe(y.iso) - msDe(x.iso))
     .slice(0, max)
     .map((t) => [horaSegundos(t.iso), etiquetaTag(t.tag), formatoHace(ahoraISO, t.iso)].filter(Boolean).join(' · '));
+}
+
+// ---------- aviso del sueño (hito 4-1c) ----------
+// Se muestra al tocar «Me acuesto» (o «Empiezo una siesta») y queda hasta que lo toques al levantarte: sw.js guarda la hora del
+// toque y la pantalla de Sueño cierra el registro con esa hora. El id del registro viaja en el aviso para no cerrar otro por error.
+export function armarAvisoSueno(sesion) {
+  const noche = sesion.kind === 'night';
+  return {
+    titulo: `${noche ? 'Durmiendo' : 'Siesta en curso'} desde ${horaTexto(sesion.started_at)}`,
+    opciones: { body: `Cuando ${noche ? 'te levantes' : 'termines'}, tocá este aviso para registrar la hora.`, tag: TAG_SUENO,
+      icon: 'assets/icons/icon-192.png', requireInteraction: true,
+      data: { tipo: 'sueno-fin', url: URL_SUENO, sesionId: sesion.id, desde: sesion.started_at } }
+  };
+}
+
+export const esToqueDeSueno = (t) => t?.tag === TAG_SUENO;
+
+// Texto que se suma al mensaje de «Me acuesto» según lo que pasó con el aviso: mostrado | sin-permiso | no-disponible | error.
+export function textoAvisoSueno(resultado, tipo) {
+  if (resultado === 'mostrado') return ` Dejé un aviso: tocalo cuando ${tipo === 'night' ? 'te levantes' : 'termines'} para registrar la hora.`;
+  if (resultado === 'sin-permiso') return ' Para registrar la hora desde un aviso, activá los avisos en la pestaña Avisos.';
+  return '';
 }

@@ -48,7 +48,7 @@ test('install cachea la lista de archivos con el nombre de versión (incluye los
   assert.equal(sw.registro.saltado, true);
   const [nombre, lista] = sw.cacheado[0];
   assert.match(nombre, /^giro180-v\d+\.\d+\.\d+$/);
-  for (const f of ['js/core/avisos.js', 'js/modules/vida/avisos.js', 'js/modules/vida/toques.js', 'js/core/sueno.js']) assert.ok(lista.includes(f), f);
+  for (const f of ['js/core/avisos.js', 'js/modules/vida/avisos.js', 'js/modules/vida/toques.js', 'js/modules/vida/aviso_sueno.js', 'js/core/sueno.js']) assert.ok(lista.includes(f), f);
 });
 
 test('tocar el aviso: cierra la notificación, guarda la hora del toque, avisa a la ventana abierta y la enfoca', async () => {
@@ -124,4 +124,14 @@ test('toques repetidos se guardan todos, con la acción si la hubiera; la pantal
     assert.deepEqual(await leerToques(), []);
   } finally { globalThis.indexedDB = previo; }
   assert.ok([...sw.idb.bases.values()][0].almacenes.get('toques').opts.autoIncrement);
+});
+
+test('el toque del aviso del sueño: se guarda con el id del registro y abre Vida → Sueño', async () => {
+  const sw = cargarSW();
+  const data = { tipo: 'sueno-fin', url: './#/vida/sueno', sesionId: 'a1', desde: '2026-03-11T02:40:00.000Z' };
+  const t = await tocar(sw, { tag: 'giro180-sueno', data });
+  assert.deepEqual(sw.abiertas, ['./#/vida/sueno']);
+  const fila = sw.idb.filas()[0];
+  assert.equal(fila.tag, 'giro180-sueno'); assert.deepEqual(fila.datos, data);
+  assert.ok(Date.parse(fila.iso) >= t.antes && Date.parse(fila.iso) <= t.despues);
 });

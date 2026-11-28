@@ -1,20 +1,27 @@
 // Vida → pestaña «Sueño»: tocá «Me acuesto» y «Me levanté» (se guarda la hora de tu dispositivo), con varios registros por día
 // (noche + siestas), corrección a mano y resumen del día. Las reglas viven en js/core/sueno.js; acá solo se dibuja y se guarda.
 // Todas las horas están en hora de Argentina. Un registro cuenta para el día en que TERMINÓ; un día sin registros es «sin dato».
+// Aviso del sueño (4-1c): al acostarte queda un aviso; al tocarlo, sw.js guarda la hora exacta del toque y esta pantalla cierra el
+// registro con esa hora (aunque la app haya estado cerrada o sin conexión: el toque espera en la cola hasta poder guardarse).
 import { h } from '../../core/dom.js';
 import { hoy, sumarDias, etiquetaLarga, formatoFechaHora } from '../../core/fechas.js';
 import { traducirError } from '../../core/gym.js';
 import {
   ETIQUETA_TIPO, ACCION_INICIO, ACCION_FIN, MAX_NOTA, decidirInicio, decidirFin, validarSesion, formularioDeSesion,
-  localAInstante, fechaDeInstante, horaTexto, limitesDelDia, formatoDuracion, duracionMin, resumenDia
+  localAInstante, fechaDeInstante, horaTexto, limitesDelDia, formatoDuracion, duracionMin, resumenDia, decidirFinConToque
 } from '../../core/sueno.js';
+import { esToqueDeSueno, textoAvisoSueno } from '../../core/avisos.js';
 import * as D from './datos.js';
+import * as T from './toques.js';
+import { mostrarAvisoSueno, cerrarAvisoSueno, estadoPermiso } from './aviso_sueno.js';
 import { cajaError } from '../gym/ui.js';
 
 const ahoraISO = () => new Date().toISOString();
 const masUnDia = (iso) => new Date(Date.parse(iso) + 86400000).toISOString();
+let detener = null;                                        // quita los oyentes de la pantalla anterior
 
 export function renderSueno(cont) {
+  if (detener) detener();
   const msg = h('p', { class: 'error', role: 'alert' });
   const ok = h('p', { class: 'ok-msg', role: 'status' });
   const raiz = h('div');
@@ -30,18 +37,46 @@ export function renderSueno(cont) {
     return { abierta, delDia };
   };
 
-  async function cargar(f = fecha, mensajeOk = '') {
+  // Toques que sw.js guardó sobre el aviso del sueño: cierran el registro en curso con la hora EXACTA del toque. Si guardar falla
+  // (sin conexión), el toque NO se descarta y se reintenta la próxima vez. Devuelve null si no había nada que procesar.
+  async function procesarToques(abierta) {
+    let toques = [];
+    try { toques = (await T.leerToques()).filter(esToqueDeSueno).sort((a, b) => Date.parse(a.iso) - Date.parse(b.iso)); } catch (e) { return null; }
+    if (!toques.length) return null;
+    let sesion = abierta; const decisiones = [];
+    for (const t of toques) {
+      const dec = decidirFinConToque({ sesion, toque: t, ahora: ahoraISO() });
+      if (dec.accion === 'cerrar') { await D.cerrarSesion(sesion.id, dec.ended_at); sesion = null; }
+      decisiones.push(dec);
+      // Si el registro ya se cerró bien, que falle limpiar la cola no debe tapar eso: el toque que quede se descarta solo la próxima vez.
+      try { await T.borrarToque(t.id); } catch (e) { /* queda en la cola; la próxima lectura lo ve como «ya no corresponde» y lo descarta */ }
+    }
+    const cerrado = decisiones.find((d) => d.accion === 'cerrar');
+    return { mensaje: cerrado ? cerrado.mensaje : [...new Set(decisiones.map((d) => d.mensaje))].join(' '), destino: cerrado ? fechaDeInstante(cerrado.ended_at) : null };
+  }
+
+  async function cargarUno(f, mensajeOk) {
     const t = ++token;
     try {
-      const d = await leer(f);
+      let d = await leer(f), destino = f, deToque = '', errorToque = '';
+      try {
+        const r = await procesarToques(d.abierta);
+        if (r) { deToque = r.mensaje; if (r.destino) destino = r.destino; d = await leer(destino); }
+      } catch (e) { errorToque = `El toque del aviso quedó pendiente porque no se pudo guardar (${traducirError(e)}). Se reintenta al volver a abrir esta pantalla.`; }
       if (t !== token) return;
-      fecha = f; datos = d; msg.textContent = ''; ok.textContent = mensajeOk;
+      fecha = destino; datos = d; msg.textContent = errorToque; ok.textContent = [deToque, mensajeOk].filter(Boolean).join(' ');
+      if (!d.abierta) cerrarAvisoSueno();                 // no dejar un aviso viejo si el registro ya terminó (se cerró con el botón, por ejemplo)
       pintar();
     } catch (err) {
       if (t !== token) return;
       raiz.replaceChildren(cajaError(err, () => cargar(f)));
     }
   }
+
+  // Las lecturas van de a una: así un toque nunca se procesa dos veces a la vez (por ejemplo, al volver a la app llegan el aviso de
+  // visibilidad y el mensaje del Service Worker casi juntos).
+  let cola = Promise.resolve();
+  const cargar = (f = fecha, mensajeOk = '') => (cola = cola.then(() => cargarUno(f, mensajeOk)));
 
   // Ejecuta una escritura de a una por vez; textoOk y fechaDestino pueden ser texto o funciones del resultado.
   async function cambiar(operacion, textoOk, fechaDestino) {
@@ -60,8 +95,8 @@ export function renderSueno(cont) {
     if (ocupado) return undefined;
     const dec = decidirInicio({ tipo, ahora: ahoraISO(), sesiones: datos.abierta ? [datos.abierta] : [] });
     if (dec.error) return avisar(dec.error);
-    return cambiar(() => D.crearSesion(dec.datos),
-      `Registrado: ${tipo === 'night' ? 'te acostaste' : 'empezaste la siesta'} a las ${horaTexto(dec.datos.started_at)}.`, hoy());
+    return cambiar(async () => { const creada = await D.crearSesion(dec.datos); return { aviso: await mostrarAvisoSueno(creada) }; },
+      (r) => `Registrado: ${tipo === 'night' ? 'te acostaste' : 'empezaste la siesta'} a las ${horaTexto(dec.datos.started_at)}.${textoAvisoSueno(r.aviso, tipo)}`, hoy());
   }
 
   function terminar() {
@@ -92,6 +127,8 @@ export function renderSueno(cont) {
     if (!a) {
       return h('div', { class: 'card pad' }, h('strong', {}, 'Sueño'),
         h('p', { class: 'fila-meta' }, 'No hay ningún registro en curso. Tocá cuando te acuestes: se guarda la hora de tu dispositivo.'),
+        ...(['default', 'denied'].includes(estadoPermiso())
+          ? [h('p', { class: 'fila-meta' }, 'Tip: activá los avisos en la pestaña Avisos y, al acostarte, te dejo un aviso: tocándolo cuando te levantes se registra esa hora.')] : []),
         h('div', { class: 'acciones' },
           h('button', { class: 'btn', type: 'button', onClick: () => empezar('night') }, ACCION_INICIO.night),
           h('button', { class: 'btn btn-sec', type: 'button', onClick: () => empezar('nap') }, ACCION_INICIO.nap)));
@@ -171,6 +208,24 @@ export function renderSueno(cont) {
       h('h2', { class: 'grupo-titulo' }, 'Registros del día'),
       ...(lista.length ? lista.map(filaSesion) : [h('p', { class: 'fila-meta' }, 'No hay registros que terminen este día.')]));
   }
+
+  // Al volver a la app o cuando llega el toque de un aviso, se vuelve a leer (y se procesa el toque). Si hay un formulario abierto no
+  // se recarga para no borrar lo que estás escribiendo: se procesa en la próxima lectura.
+  const alVolver = () => {
+    if (raiz.isConnected === false) { detener?.(); return; }
+    if (!formulario && globalThis.document?.visibilityState !== 'hidden') cargar();
+  };
+  const alMensaje = (ev) => {
+    if (raiz.isConnected === false) { detener?.(); return; }
+    if (!formulario && ev?.data?.tipo === 'toque-aviso') cargar();
+  };
+  globalThis.document?.addEventListener?.('visibilitychange', alVolver);
+  globalThis.navigator?.serviceWorker?.addEventListener?.('message', alMensaje);
+  detener = () => {
+    globalThis.document?.removeEventListener?.('visibilitychange', alVolver);
+    globalThis.navigator?.serviceWorker?.removeEventListener?.('message', alMensaje);
+    detener = null;
+  };
 
   cont.append(raiz);
   return cargar();

@@ -153,3 +153,29 @@ export function resumenDia(sesiones, fecha) {
   return { fecha, cantidad: delDia.length, noche_min: noche, siesta_min: siesta,
     total_min: noche === null && siesta === null ? null : (noche ?? 0) + (siesta ?? 0), sesiones: delDia };
 }
+
+// ---------- toque sobre el aviso del sueño ----------
+// El service worker guardó la hora EXACTA del toque (aunque la app estuviera cerrada). Acá se decide qué hacer con ella:
+// 'cerrar' = cerrar el registro en curso con esa hora; 'ignorar' = no corresponde, se descarta; 'corregir' = la hora es válida
+// pero el registro lleva más de 24 horas y la base no lo acepta: hay que corregirlo a mano. En los tres casos el toque se descarta
+// de la cola (si guardar falla por la conexión, quien llama NO lo descarta y se reintenta).
+export function decidirFinConToque({ sesion, toque, ahora }) {
+  const ignorar = (mensaje) => ({ accion: 'ignorar', ended_at: null, minutos: null, mensaje });
+  const ms = aMs(toque?.iso);
+  if (ms === null) return ignorar('Un toque guardado tenía una hora inválida y se descartó.');
+  const cuando = etiquetaInstante(toque.iso);
+  if (!sesion || sesion.ended_at) return ignorar(`El toque del aviso (${cuando}) ya no corresponde a un registro en curso: se descartó.`);
+  const idAviso = toque.datos?.sesionId;
+  if (idAviso && idAviso !== sesion.id) return ignorar(`El toque del aviso (${cuando}) era de otro registro de sueño: se descartó.`);
+  if (ms <= aMs(sesion.started_at)) return ignorar(`La hora del toque (${cuando}) es anterior al inicio del registro en curso: se descartó. Si hace falta, corregí a mano.`);
+  if (aMs(ahora) !== null && ms > aMs(ahora) + TOLERANCIA_FUTURO) return ignorar(`La hora del toque (${cuando}) está en el futuro según el reloj del dispositivo: se descartó.`);
+  if (ms - aMs(sesion.started_at) > MAX_HORAS * 3600000) {
+    return { accion: 'corregir', ended_at: null, minutos: null,
+      mensaje: `Tocaste el aviso (${cuando}), pero pasaron más de ${MAX_HORAS} horas desde que empezó (${etiquetaInstante(sesion.started_at)}). Usá «Corregir» para poner la hora real.` };
+  }
+  const fin = new Date(ms).toISOString();
+  const minutos = minutosEntre(sesion.started_at, fin);
+  const noche = sesion.kind === 'night';
+  return { accion: 'cerrar', ended_at: fin, minutos,
+    mensaje: `Registrado desde el aviso: ${noche ? 'te levantaste' : 'terminaste la siesta'} a las ${horaTexto(fin)} (${noche ? 'dormiste' : 'la siesta duró'} ${formatoDuracion(minutos)}).` };
+}

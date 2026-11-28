@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   DB_AVISOS, TAG_PRUEBA, URL_AVISOS, ESPERA_PRUEBA_SEG, diagnosticar, puedePedirPermiso, textoRetraso, armarAvisoPrueba,
-  formatoHace, resumenToques
+  formatoHace, resumenToques, TAG_SUENO, URL_SUENO, armarAvisoSueno, esToqueDeSueno, textoAvisoSueno
 } from '../js/core/avisos.js';
 import { horaSegundos } from '../js/core/sueno.js';
 
@@ -113,4 +113,27 @@ test('sw.js usa la misma base local que js/core/avisos.js', () => {
   const m = /const DB_AVISOS = \{ nombre: '([^']+)', version: (\d+), almacen: '([^']+)' \};/.exec(sw);
   assert.ok(m, 'no se encontró DB_AVISOS en sw.js');
   assert.deepEqual({ nombre: m[1], version: Number(m[2]), almacen: m[3] }, DB_AVISOS);
+});
+
+test('armarAvisoSueno: título con la hora de inicio y el id del registro para no cerrar otro por error', () => {
+  const noche = armarAvisoSueno({ id: 'a1', kind: 'night', started_at: '2026-03-11T02:40:00Z' });
+  assert.equal(noche.titulo, 'Durmiendo desde 23:40');
+  assert.equal(noche.opciones.body, 'Cuando te levantes, tocá este aviso para registrar la hora.');
+  assert.equal(noche.opciones.tag, TAG_SUENO);
+  assert.deepEqual(noche.opciones.data, { tipo: 'sueno-fin', url: URL_SUENO, sesionId: 'a1', desde: '2026-03-11T02:40:00Z' });
+  assert.ok(URL_SUENO.startsWith('./#/') && TAG_SUENO !== TAG_PRUEBA);
+  const siesta = armarAvisoSueno({ id: 's1', kind: 'nap', started_at: '2026-03-11T18:00:00Z' });
+  assert.equal(siesta.titulo, 'Siesta en curso desde 15:00');
+  assert.equal(siesta.opciones.body, 'Cuando termines, tocá este aviso para registrar la hora.');
+});
+
+test('esToqueDeSueno, textoAvisoSueno y la etiqueta del toque pendiente', () => {
+  assert.equal(esToqueDeSueno({ tag: TAG_SUENO }), true);
+  assert.equal(esToqueDeSueno({ tag: TAG_PRUEBA }), false);
+  assert.equal(esToqueDeSueno(null), false);
+  assert.match(textoAvisoSueno('mostrado', 'night'), /Dejé un aviso: tocalo cuando te levantes/);
+  assert.match(textoAvisoSueno('mostrado', 'nap'), /cuando termines/);
+  assert.match(textoAvisoSueno('sin-permiso', 'night'), /activá los avisos en la pestaña Avisos/);
+  for (const r of ['no-disponible', 'error', undefined]) assert.equal(textoAvisoSueno(r, 'night'), '');
+  assert.deepEqual(resumenToques([{ iso: '2026-03-11T10:07:00Z', tag: TAG_SUENO }], '2026-03-11T10:10:00Z'), ['07:07:00 · aviso del sueño (pendiente de registrar) · hace 3 min']);
 });
