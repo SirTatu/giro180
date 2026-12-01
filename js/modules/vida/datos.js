@@ -26,6 +26,13 @@ export async function cerrarSesion(id, finISO) {
   return filas[0];
 }
 
+// Marca la hora de despertar SOLO si el registro sigue en curso y todavía no tiene hora de despertar (no pisa una ya marcada).
+export async function despertarSesion(id, despertarISO) {
+  const filas = await supabase.from('sleep_sessions').update({ woke_at: despertarISO }).eq('id', id).is('ended_at', null).is('woke_at', null).select().then(ok);
+  if (!filas.length) throw new Error('Ese registro ya no está en curso o ya tiene hora de despertar. Actualizá la pantalla.');
+  return filas[0];
+}
+
 export const borrarSesion = (id) => supabase.from('sleep_sessions').delete().eq('id', id).then(ok);
 
 // Para validar superposiciones al cargar a mano: registros cercanos a un rango (± un día alrededor) y el que está en curso.

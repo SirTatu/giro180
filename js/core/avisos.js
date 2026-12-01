@@ -100,15 +100,20 @@ export function resumenToques(toques, ahoraISO, max = 5) {
 }
 
 // ---------- aviso del sueño (hito 4-1c) ----------
-// Se muestra al tocar «Me acuesto» (o «Empiezo una siesta») y queda hasta que lo toques al levantarte: sw.js guarda la hora del
-// toque y la pantalla de Sueño cierra el registro con esa hora. El id del registro viaja en el aviso para no cerrar otro por error.
+// Se muestra al tocar «Me acuesto» (o «Empiezo una siesta») y queda hasta que lo toques: en una noche, el primer toque es el DESPERTAR
+// (la pantalla de Sueño lo registra y cambia el aviso a «Despierto desde …») y el segundo es el LEVANTARSE, que cierra el registro; en una
+// siesta, el toque la termina. sw.js guarda la hora exacta del toque. El id del registro viaja en el aviso para no cerrar otro por error.
 export function armarAvisoSueno(sesion) {
   const noche = sesion.kind === 'night';
+  const despierto = noche && !!sesion.woke_at;
+  const titulo = !noche ? `Siesta en curso desde ${horaTexto(sesion.started_at)}`
+    : despierto ? `Despierto desde ${horaTexto(sesion.woke_at)}` : `Durmiendo desde ${horaTexto(sesion.started_at)}`;
+  const cuando = despierto ? 'te levantes' : noche ? 'te despiertes' : 'termines';
   return {
-    titulo: `${noche ? 'Durmiendo' : 'Siesta en curso'} desde ${horaTexto(sesion.started_at)}`,
-    opciones: { body: `Cuando ${noche ? 'te levantes' : 'termines'}, tocá este aviso para registrar la hora.`, tag: TAG_SUENO,
+    titulo,
+    opciones: { body: `Cuando ${cuando}, tocá este aviso para registrar la hora.`, tag: TAG_SUENO,
       icon: 'assets/icons/icon-192.png', requireInteraction: true,
-      data: { tipo: 'sueno-fin', url: URL_SUENO, sesionId: sesion.id, desde: sesion.started_at } }
+      data: { tipo: 'sueno-fin', url: URL_SUENO, sesionId: sesion.id, desde: sesion.started_at, fase: despierto ? 'levantarse' : noche ? 'despertar' : 'terminar' } }
   };
 }
 
@@ -116,7 +121,10 @@ export const esToqueDeSueno = (t) => t?.tag === TAG_SUENO;
 
 // Texto que se suma al mensaje de «Me acuesto» según lo que pasó con el aviso: mostrado | sin-permiso | no-disponible | error.
 export function textoAvisoSueno(resultado, tipo) {
-  if (resultado === 'mostrado') return ` Dejé un aviso: tocalo cuando ${tipo === 'night' ? 'te levantes' : 'termines'} para registrar la hora.`;
+  if (resultado === 'mostrado') return ` Dejé un aviso: tocalo cuando ${tipo === 'night' ? 'te despiertes' : 'termines'} para registrar la hora.`;
   if (resultado === 'sin-permiso') return ' Para registrar la hora desde un aviso, activá los avisos en la pestaña Avisos.';
   return '';
 }
+
+// Texto que se suma al mensaje de «Me desperté» (con el botón o desde el aviso) según lo que pasó con el aviso nuevo.
+export const textoAvisoLevantarse = (resultado) => (resultado === 'mostrado' ? ' Actualicé el aviso: tocalo cuando te levantes.' : '');

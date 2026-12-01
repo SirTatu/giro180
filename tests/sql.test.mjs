@@ -100,7 +100,7 @@ test('los scripts de prueba mantienen el marcador del UID y cubren cada tabla nu
 
 // Cada migración nueva (005 en adelante) debe traer su script de prueba de seguridad (006, 008, ...): cubre cada tabla
 // creada, tiene el marcador del UID (nunca el UID real) y sus mensajes FALLO van de 1 a N sin saltos ni repetidos.
-for (const [nueva, prueba] of [['005_agua.sql', '006_test_rls_agua.sql'], ['007_alimentos.sql', '008_test_rls_alimentos.sql'], ['009_excedido.sql', '010_test_rls_excedido.sql'], ['011_sueno.sql', '012_test_rls_sueno.sql']]) {
+for (const [nueva, prueba] of [['005_agua.sql', '006_test_rls_agua.sql'], ['007_alimentos.sql', '008_test_rls_alimentos.sql'], ['009_excedido.sql', '010_test_rls_excedido.sql'], ['011_sueno.sql', '012_test_rls_sueno.sql'], ['013_sueno_detalle.sql', '014_test_rls_sueno_detalle.sql']]) {
   test(`${nueva}: su prueba ${prueba} cubre cada tabla, usa el marcador del UID y FALLO 1..N`, () => {
     assert.ok(crudo[nueva] && crudo[prueba], 'faltan archivos');
     assert.match(crudo[prueba], /yo uuid := 'PEGAR-AQUI-TU-USER-UID'::uuid;/);
@@ -138,4 +138,24 @@ test('011: solo crea la tabla de sueño (sin borrar ni tocar nada) y protege la 
   assert.match(sql, /create unique index if not exists sleep_sessions_abierta_uq on public\.sleep_sessions \(user_id\) where ended_at is null;/);
   assert.match(sql, /constraint sleep_sessions_fin_ck check \(ended_at is null or \(ended_at > started_at and ended_at - started_at <= interval '24 hours'\)\)/);
   assert.match(sql, /kind in \('night','nap'\)/);
+});
+
+test('013: solo agrega columnas opcionales y restricciones a sleep_sessions (no borra ni cambia nada existente)', () => {
+  const sql = crudo['013_sueno_detalle.sql'].replace(/--.*$/gm, '');
+  assert.ok(!/\bdrop\s+(table|column)\b/i.test(sql), 'no debe borrar tablas ni columnas');
+  assert.ok(!/\b(delete\s+from|truncate|update\s+public|create\s+table|alter table public\.(?!sleep_sessions))/i.test(sql), 'no debe borrar filas, crear tablas ni tocar otras tablas');
+  for (const col of ['woke_at', 'latency_min', 'awakenings', 'awake_min']) {
+    assert.match(sql, new RegExp(`add column if not exists ${col}\\b`), `falta agregar ${col}`);
+  }
+  assert.ok(!/add column if not exists \w+ [^,;]*not null/i.test(sql), 'las columnas nuevas no pueden ser NOT NULL: los registros viejos quedarían inválidos');
+  assert.match(sql, /latency_min between 0 and 600\b/);
+  assert.match(sql, /awakenings between 0 and 50\b/);
+  assert.match(sql, /awake_min between 0 and 1440\b/);
+  assert.match(sql, /sleep_sessions_despertar_ck[\s\S]*woke_at > started_at and woke_at - started_at <= interval '24 hours' and \(ended_at is null or woke_at <= ended_at\)/);
+  assert.match(sql, /sleep_sessions_detalle_noche_ck[\s\S]*kind = 'night' or \(woke_at is null and latency_min is null and awakenings is null and awake_min is null\)/);
+  assert.match(sql, /sleep_sessions_despierto_ck[\s\S]*awake_min <= extract\(epoch from \(coalesce\(woke_at, ended_at\) - started_at\)\) \/ 60/);
+  // cada restricción se borra antes de crearse: se puede volver a ejecutar
+  for (const c of ['despertar', 'detalle_noche', 'despierto']) {
+    assert.ok(sql.indexOf(`drop constraint if exists sleep_sessions_${c}_ck`) < sql.indexOf(`add constraint sleep_sessions_${c}_ck`), c);
+  }
 });

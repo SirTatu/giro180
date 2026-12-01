@@ -51,7 +51,7 @@ Una fila por semana (`week_start` = lunes, único por usuario). `summary` y `dec
 La pestaña «Semana» siempre recalcula los números desde los registros: la foto sirve como historial.
 
 ## Pendiente
-Tablas de Derma y las de sesiones y exámenes de Estudio: se crean en su etapa (las de Gym, Nutri, Vida y las materias y temas de Estudio ya existen).
+Tablas de Estudio y Derma: se crean en su etapa (las de Gym, Nutri y Vida ya existen).
 
 ## Historial de decisiones: qué se anota solo
 La app agrega una fila a `decision_log` al: crear o cerrar una prioridad; crear, modificar, lograr, descartar o reactivar un objetivo.
@@ -85,7 +85,6 @@ Cómo aplicarla: exportar respaldo → ejecutar `011_sueno.sql` → ejecutar `01
 ## Base local de avisos (v0.22.0, no es Supabase)
 IndexedDB «giro180-avisos», almacén `toques` (clave autoincremental `id`): lo que `sw.js` guarda cuando tocás un aviso — `iso` (hora del toque), `tag`, `accion` y `datos`. Vive solo en ese dispositivo, no se sube a Supabase ni entra en la exportación, y se puede borrar desde Vida → Avisos. Es un puente para no perder la hora aunque la app esté cerrada; desde el 4-1c (v0.24.0) los toques del aviso del sueño (`tag` = `giro180-sueno`) esperan ahí hasta que la pantalla de Sueño los convierte en la hora de fin del registro en curso de `sleep_sessions`; «Borrar la lista» no los borra.
 
-## Estudio: materias y temas (migración 013, v0.23.0)
-`study_subjects`: materias. `name` (1 a 80 caracteres), `archived`. Nombre único por usuario sin distinguir mayúsculas ni espacios de los costados (`study_subjects_nombre_uq`).
-`study_topics`: temas y subtemas. `subject_id` (la materia; borrar la materia borra sus temas), `parent_id` (vacío = tema; un tema = subtema; borrar un tema borra sus subtemas), `name`, `archived`. Nombres únicos dentro de su lugar: entre los temas de una materia (`study_topics_raiz_nombre_uq`) y entre los subtemas de un tema (`study_topics_sub_nombre_uq`). Dos niveles, garantizados por el trigger `study_topics_validar`: un subtema no puede tener subtemas ni colgar de un tema de otra materia; un tema con subtemas no puede pasar a ser subtema ni cambiar de materia; la materia y el tema padre tienen que ser propios (el trigger los consulta con los permisos de quien escribe, así que uno ajeno cuenta como inexistente). `parent_id` no puede ser el propio `id` (`study_topics_no_self_ck`).
-Cómo aplicarla: exportar respaldo → ejecutar `013_estudio.sql` → ejecutar `014_test_rls_estudio.sql` (con tu User UID) → subir la app.
+## Sueño: despertar y datos de la noche (migración 013, v0.26.0)
+`sleep_sessions` suma cuatro columnas opcionales (vacías en lo ya guardado): `woke_at` (hora de despertar), `latency_min` (conciliación, 0 a 600), `awakenings` (despertares, 0 a 50) y `awake_min` (minutos despierto de noche, 0 a 1440). Restricciones: `sleep_sessions_despertar_ck` (`woke_at` posterior a `started_at`, a lo sumo 24 h después y no posterior a `ended_at`), `sleep_sessions_detalle_noche_ck` (solo las noches llevan estos datos) y `sleep_sessions_despierto_ck` (`awake_min` no puede superar los minutos entre `started_at` y `woke_at`, o `ended_at` si no hay despertar; solo se comprueba con el registro cerrado). Un registro con `woke_at` y sin `ended_at` es una noche «despierto en la cama» (el índice de un solo registro en curso sigue valiendo).
+Horas efectivas = (`woke_at` − `started_at`) − `awake_min`; si falta `woke_at` se usa `ended_at` y queda estimado. La conciliación no se resta. Cómo aplicarla: necesita 011; exportar respaldo → ejecutar `013_sueno_detalle.sql` → ejecutar `014_test_rls_sueno_detalle.sql` (con tu User UID, antes de usar el despertar en la app) → subir la app.

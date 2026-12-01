@@ -7,6 +7,11 @@
 // - Un registro cuenta para el día en que TERMINÓ (la noche de ayer a hoy cuenta para hoy). Un registro en curso todavía no
 //   cuenta para ningún día.
 // - Un día sin registros es «sin dato» (null), nunca 0 horas.
+// - Cada noche puede tener, además, la hora en que te DESPERTASTE (distinta de la de levantarte), la conciliación, cuántos despertares
+//   tuviste y cuántos minutos estuviste despierto de noche (4-2a). Todo opcional: vacío = sin dato, nunca 0.
+//   HORAS EFECTIVAS = (hora de despertar − hora de acostarte) − minutos despierto. El rato que pasás en la cama después de
+//   despertarte NO cuenta. La conciliación se registra pero NO se resta (decisión del usuario). Si falta la hora de despertar se usa
+//   la de levantarte y el resultado queda marcado como estimado, con el motivo.
 // - Las funciones reciben «ahora» como texto ISO (por ejemplo new Date().toISOString()) para poder probarlas con horas fijas.
 import { sumarDias } from './fechas.js';
 
@@ -16,6 +21,7 @@ export const ACCION_INICIO = { night: 'Me acuesto', nap: 'Empiezo una siesta' };
 export const ACCION_FIN = { night: 'Me levanté', nap: 'Terminé la siesta' };
 export const MAX_HORAS = 24;                             // coincide con el check de la tabla (011_sueno.sql)
 export const MAX_NOTA = 500;
+export const MAX_CONCILIACION = 600, MAX_DESPERTARES = 50, MAX_DESPIERTO = 1440;     // coinciden con los checks de 013_sueno_detalle.sql
 
 const OFFSET_MS = 3 * 3600000;                           // Argentina = UTC-3
 const MINUTO = 60000;
@@ -85,39 +91,122 @@ export const sesionAbierta = (sesiones) => (sesiones ?? []).find((s) => !s.ended
 // Datos del formulario manual -> campos listos para guardar. Reglas: tipo válido, inicio y fin válidos (el fin puede faltar solo
 // al corregir un registro que sigue en curso), nada en el futuro, fin posterior al inicio, máximo 24 h, nota de hasta 500
 // caracteres y sin superponerse con otro registro (otras = los demás registros; el que se edita se pasa en idActual).
-export function validarSesion({ tipo, inicio, fin, nota }, { ahora, otras = [], permitirAbierta = false, idActual = null } = {}) {
-  if (!TIPOS.includes(tipo)) return { error: 'Elegí si es noche o siesta.', datos: null };
+// Solo las NOCHES llevan: despertar (hora en que te despertaste, entre acostarte y levantarte), conciliación, despertares y minutos
+// despierto. Los números son enteros de 0 en adelante; vacío = sin dato.
+function aEntero(texto, max, nombre) {
+  const t = String(texto ?? '').trim();
+  if (t === '') return { valor: null, error: null };
+  if (!/^\d+$/.test(t)) return { valor: null, error: `«${nombre}» tiene que ser un número entero, 0 o más.` };
+  const n = Number(t);
+  return n > max ? { valor: null, error: `«${nombre}» no puede pasar de ${max}.` } : { valor: n, error: null };
+}
+
+export function validarSesion({ tipo, inicio, fin, nota, despertar = '', conciliacion = '', despertares = '', minDespierto = '' },
+  { ahora, otras = [], permitirAbierta = false, idActual = null } = {}) {
+  const mal = (error) => ({ error, datos: null });
+  if (!TIPOS.includes(tipo)) return mal('Elegí si es noche o siesta.');
   const ini = localAInstante(inicio);
-  if (!ini) return { error: String(inicio ?? '').trim() ? 'La hora de inicio no es válida.' : 'Completá la hora de inicio.', datos: null };
+  if (!ini) return mal(String(inicio ?? '').trim() ? 'La hora de inicio no es válida.' : 'Completá la hora de inicio.');
   const hay = String(fin ?? '').trim() !== '';
   const fn = hay ? localAInstante(fin) : null;
-  if (hay && !fn) return { error: 'La hora de fin no es válida.', datos: null };
-  if (!hay && !permitirAbierta) return { error: 'Completá la hora de fin.', datos: null };
-  if (aMs(ahora) === null) return { error: 'No pude leer la hora del dispositivo.', datos: null };
+  if (hay && !fn) return mal('La hora de fin no es válida.');
+  if (!hay && !permitirAbierta) return mal('Completá la hora de fin.');
+  if (aMs(ahora) === null) return mal('No pude leer la hora del dispositivo.');
   const tope = aMs(ahora) + TOLERANCIA_FUTURO;
-  if (aMs(ini) > tope) return { error: 'La hora de inicio no puede estar en el futuro.', datos: null };
-  if (fn && aMs(fn) > tope) return { error: 'La hora de fin no puede estar en el futuro.', datos: null };
-  if (fn && aMs(fn) <= aMs(ini)) return { error: 'La hora de fin tiene que ser posterior a la de inicio.', datos: null };
-  if (fn && aMs(fn) - aMs(ini) > MAX_HORAS * 3600000) return { error: `Un registro no puede durar más de ${MAX_HORAS} horas.`, datos: null };
+  if (aMs(ini) > tope) return mal('La hora de inicio no puede estar en el futuro.');
+  if (fn && aMs(fn) > tope) return mal('La hora de fin no puede estar en el futuro.');
+  if (fn && aMs(fn) <= aMs(ini)) return mal('La hora de fin tiene que ser posterior a la de inicio.');
+  if (fn && aMs(fn) - aMs(ini) > MAX_HORAS * 3600000) return mal(`Un registro no puede durar más de ${MAX_HORAS} horas.`);
   const textoNota = String(nota ?? '').trim();
-  if (textoNota.length > MAX_NOTA) return { error: `La nota no puede pasar de ${MAX_NOTA} caracteres.`, datos: null };
+  if (textoNota.length > MAX_NOTA) return mal(`La nota no puede pasar de ${MAX_NOTA} caracteres.`);
+
+  const detalle = { woke_at: null, latency_min: null, awakenings: null, awake_min: null };
+  const hayDetalle = [despertar, conciliacion, despertares, minDespierto].some((x) => String(x ?? '').trim() !== '');
+  if (tipo === 'nap' && hayDetalle) return mal('Las siestas no llevan hora de despertar, conciliación ni despertares.');
+  if (tipo === 'night') {
+    if (String(despertar ?? '').trim() !== '') {
+      const w = localAInstante(despertar);
+      if (!w) return mal('La hora en que te despertaste no es válida.');
+      if (aMs(w) <= aMs(ini)) return mal('La hora en que te despertaste tiene que ser posterior a la de acostarte.');
+      if (fn && aMs(w) > aMs(fn)) return mal('La hora en que te despertaste no puede ser posterior a la de levantarte.');
+      if (aMs(w) > tope) return mal('La hora en que te despertaste no puede estar en el futuro.');
+      if (aMs(w) - aMs(ini) > MAX_HORAS * 3600000) return mal(`Un registro no puede durar más de ${MAX_HORAS} horas.`);
+      detalle.woke_at = w;
+    }
+    for (const [campo, texto, max, nombre] of [['latency_min', conciliacion, MAX_CONCILIACION, 'Conciliación (minutos)'],
+      ['awakenings', despertares, MAX_DESPERTARES, 'Despertares'], ['awake_min', minDespierto, MAX_DESPIERTO, 'Minutos despierto']]) {
+      const r = aEntero(texto, max, nombre);
+      if (r.error) return mal(r.error);
+      detalle[campo] = r.valor;
+    }
+    if (detalle.awake_min > 0 && detalle.awakenings === 0) return mal('Si estuviste despierto de noche, tiene que haber al menos un despertar.');
+    const hasta = detalle.woke_at ?? fn;
+    if (detalle.awake_min !== null && hasta && detalle.awake_min > minutosEntre(ini, hasta)) {
+      return mal(`Los minutos despierto no pueden superar el tiempo entre que te acostaste y te ${detalle.woke_at ? 'despertaste' : 'levantaste'}.`);
+    }
+  }
+
   const hastaEfectivo = fn ?? ahora;                                   // un registro en curso se considera hasta ahora
   for (const o of otras) {
     if (idActual && o.id === idActual) continue;
     const oFin = o.ended_at ?? ahora;
     if (aMs(ini) < aMs(oFin) && aMs(o.started_at) < aMs(hastaEfectivo)) {
-      return { error: `Se superpone con otro registro de sueño (${ETIQUETA_TIPO[o.kind] ?? 'sueño'} de ${etiquetaInstante(o.started_at)}${o.ended_at ? ` a ${etiquetaInstante(o.ended_at)}` : ', en curso'}).`, datos: null };
+      return mal(`Se superpone con otro registro de sueño (${ETIQUETA_TIPO[o.kind] ?? 'sueño'} de ${etiquetaInstante(o.started_at)}${o.ended_at ? ` a ${etiquetaInstante(o.ended_at)}` : ', en curso'}).`);
     }
   }
-  return { error: null, datos: { kind: tipo, started_at: ini, ended_at: fn, note: textoNota || null } };
+  return { error: null, datos: { kind: tipo, started_at: ini, ended_at: fn, note: textoNota || null, ...detalle } };
 }
 
-// Valores iniciales del formulario para corregir un registro.
+// Valores iniciales del formulario para corregir un registro (todo como texto, vacío si no hay dato).
+const comoTexto = (n) => (n === null || n === undefined ? '' : String(n));
 export const formularioDeSesion = (s) => ({
-  tipo: s.kind, inicio: instanteALocal(s.started_at) ?? '', fin: s.ended_at ? (instanteALocal(s.ended_at) ?? '') : '', nota: s.note ?? ''
+  tipo: s.kind, inicio: instanteALocal(s.started_at) ?? '', fin: s.ended_at ? (instanteALocal(s.ended_at) ?? '') : '', nota: s.note ?? '',
+  despertar: s.woke_at ? (instanteALocal(s.woke_at) ?? '') : '', conciliacion: comoTexto(s.latency_min),
+  despertares: comoTexto(s.awakenings), minDespierto: comoTexto(s.awake_min)
 });
 
-// ---------- botones «Me acuesto» / «Me levanté» ----------
+// ---------- tiempo dormido (horas efectivas) ----------
+// Para una NOCHE cerrada: { en_cama_min (acostarte → levantarte), efectivos_min (acostarte → despertarte, menos los minutos despierto),
+// estimado, avisos }. Si falta la hora de despertar se usa la de levantarte, y si faltan los minutos despierto no se descuenta nada:
+// en los dos casos queda estimado = true y avisos dice por qué (nunca se presenta como dato exacto). Siestas y registros en curso: null.
+export function tiempoDormido(s) {
+  if (!s || s.kind !== 'night' || !s.ended_at) return null;
+  const avisos = [];
+  if (!s.woke_at) avisos.push('sin hora de despertar: se tomó la de levantarte');
+  if (s.awake_min === null || s.awake_min === undefined) avisos.push('sin minutos despierto cargados');
+  const hasta = s.woke_at ?? s.ended_at;
+  return { en_cama_min: minutosEntre(s.started_at, s.ended_at),
+    efectivos_min: Math.max(0, minutosEntre(s.started_at, hasta) - (s.awake_min ?? 0)), estimado: avisos.length > 0, avisos };
+}
+
+// Línea de detalle de una noche cerrada para las listas: «Despertaste 06:40 · Efectivas 6 h 30 min · Conciliación 15 min · 2 despertares ·
+// 30 min despierto». Solo muestra lo que hay (un 0 cargado sí se muestra; lo que falta no). «≈» = horas efectivas estimadas.
+export function detalleNoche(s) {
+  if (!s || s.kind !== 'night') return '';
+  const partes = [];
+  if (s.woke_at) partes.push(`Despertaste ${horaTexto(s.woke_at)}`);
+  const t = tiempoDormido(s);
+  if (t) partes.push(`Efectivas ${t.estimado ? '≈ ' : ''}${formatoDuracion(t.efectivos_min)}`);
+  if (s.latency_min != null) partes.push(`Conciliación ${formatoDuracion(s.latency_min)}`);
+  if (s.awakenings != null) partes.push(`${s.awakenings} ${s.awakenings === 1 ? 'despertar' : 'despertares'}`);
+  if (s.awake_min != null) partes.push(`${formatoDuracion(s.awake_min)} despierto`);
+  return partes.join(' · ');
+}
+
+// Mensaje al cerrar un registro (con el botón o desde el aviso). Dice lo que se sabe sin presentar estimaciones como exactas.
+export function mensajeCierre(sesion, finISO, desdeAviso = false) {
+  const prefijo = desdeAviso ? 'Registrado desde el aviso' : 'Registrado';
+  if (sesion.kind !== 'night') {
+    const dur = formatoDuracion(minutosEntre(sesion.started_at, finISO));
+    return desdeAviso ? `${prefijo}: terminaste la siesta a las ${horaTexto(finISO)} (la siesta duró ${dur}).` : `${prefijo}: la siesta duró ${dur}.`;
+  }
+  if (sesion.woke_at) {
+    return `${prefijo}: te levantaste a las ${horaTexto(finISO)} (dormiste ${formatoDuracion(minutosEntre(sesion.started_at, sesion.woke_at))} hasta despertarte).`;
+  }
+  return `${prefijo}: te levantaste a las ${horaTexto(finISO)} (estuviste ${formatoDuracion(minutosEntre(sesion.started_at, finISO))} en la cama).`;
+}
+
+// ---------- botones «Me acuesto» / «Me desperté» / «Me levanté» ----------
 // Empezar: toma la hora de «ahora». No deja empezar si ya hay uno en curso.
 export function decidirInicio({ tipo, ahora, sesiones }) {
   if (!TIPOS.includes(tipo)) return { error: 'Elegí si es noche o siesta.', datos: null };
@@ -127,40 +216,72 @@ export function decidirInicio({ tipo, ahora, sesiones }) {
   return { error: null, datos: { kind: tipo, started_at: new Date(aMs(ahora)).toISOString() } };
 }
 
-// Terminar: toma la hora de «ahora». Falla si no hay nada en curso, si el reloj quedó antes del inicio o si pasaron más de 24 h
-// (en ese caso se corrige a mano con la hora real: la base no acepta registros de más de 24 h).
-export function decidirFin({ sesion, ahora }) {
-  if (!sesion || sesion.ended_at) return { error: 'No hay un registro en curso.', datos: null, minutos: null };
-  if (aMs(ahora) === null) return { error: 'No pude leer la hora del dispositivo.', datos: null, minutos: null };
-  if (aMs(ahora) <= aMs(sesion.started_at)) return { error: 'La hora actual es anterior al inicio del registro: corregí la hora de inicio.', datos: null, minutos: null };
+// Comprobaciones comunes de «ahora» frente al registro en curso. Devuelve un mensaje de error o null.
+function revisarAhora(sesion, ahora) {
+  if (aMs(ahora) === null) return 'No pude leer la hora del dispositivo.';
+  if (aMs(ahora) <= aMs(sesion.started_at)) return 'La hora actual es anterior al inicio del registro: corregí la hora de inicio.';
   if (aMs(ahora) - aMs(sesion.started_at) > MAX_HORAS * 3600000) {
-    return { error: `Pasaron más de ${MAX_HORAS} horas desde que empezó (${etiquetaInstante(sesion.started_at)}). Usá «Corregir» para poner la hora de fin real.`, datos: null, minutos: null };
+    return `Pasaron más de ${MAX_HORAS} horas desde que empezó (${etiquetaInstante(sesion.started_at)}). Usá «Corregir» para poner la hora real.`;
   }
+  return null;
+}
+
+// «Me desperté»: marca la hora de despertar de una noche en curso. Solo una vez por noche.
+export function decidirDespertar({ sesion, ahora }) {
+  const mal = (error) => ({ error, datos: null, mensaje: null });
+  if (!sesion || sesion.ended_at) return mal('No hay un registro en curso.');
+  if (sesion.kind !== 'night') return mal('Las siestas no llevan hora de despertar.');
+  if (sesion.woke_at) return mal(`Ya marcaste que te despertaste a las ${horaTexto(sesion.woke_at)}.`);
+  const reloj = revisarAhora(sesion, ahora);
+  if (reloj) return mal(reloj);
+  const w = new Date(aMs(ahora)).toISOString();
+  return { error: null, datos: { woke_at: w },
+    mensaje: `Registrado: te despertaste a las ${horaTexto(w)} (${formatoDuracion(minutosEntre(sesion.started_at, w))} desde que te acostaste). Cuando te levantes, tocá «Me levanté».` };
+}
+
+// «Me levanté»: toma la hora de «ahora». Falla si no hay nada en curso, si el reloj quedó antes del inicio o del despertar, o si pasaron
+// más de 24 h (en ese caso se corrige a mano con la hora real: la base no acepta registros de más de 24 h).
+export function decidirFin({ sesion, ahora }) {
+  const mal = (error) => ({ error, datos: null, mensaje: null });
+  if (!sesion || sesion.ended_at) return mal('No hay un registro en curso.');
+  const reloj = revisarAhora(sesion, ahora);
+  if (reloj) return mal(reloj);
+  if (sesion.woke_at && aMs(ahora) < aMs(sesion.woke_at)) return mal('La hora actual es anterior a la de tu despertar: corregí a mano.');
   const fin = new Date(aMs(ahora)).toISOString();
-  return { error: null, datos: { ended_at: fin }, minutos: minutosEntre(sesion.started_at, fin) };
+  return { error: null, datos: { ended_at: fin }, mensaje: mensajeCierre(sesion, fin) };
 }
 
 // ---------- resumen por día ----------
 // Registros CERRADOS que terminaron ese día. Sin registros todo es null (sin dato), nunca 0. Ordenados por hora de inicio.
+//   noche_min = tiempo en la cama · efectivos_min = horas efectivas (estimado/avisos si faltan datos) · siesta_min · despertares,
+//   despierto_min y conciliacion_min = suma de lo cargado (null si no se cargó nada).
 export function resumenDia(sesiones, fecha) {
   const delDia = (sesiones ?? []).filter((s) => s.ended_at && fechaDeInstante(s.ended_at) === fecha)
     .sort((a, b) => aMs(a.started_at) - aMs(b.started_at));
-  const suma = (tipo) => {
-    const l = delDia.filter((s) => s.kind === tipo);
-    return l.length ? l.reduce((t, s) => t + minutosEntre(s.started_at, s.ended_at), 0) : null;
+  const noches = delDia.filter((s) => s.kind === 'night'), siestas = delDia.filter((s) => s.kind === 'nap');
+  const sumar = (lista, f) => (lista.length ? lista.reduce((t, s) => t + f(s), 0) : null);
+  const tiempos = noches.map(tiempoDormido);
+  const cargado = (campo) => { const v = noches.map((s) => s[campo]).filter((x) => x !== null && x !== undefined); return v.length ? v.reduce((a, b) => a + b, 0) : null; };
+  return {
+    fecha, cantidad: delDia.length,
+    noche_min: sumar(noches, (s) => minutosEntre(s.started_at, s.ended_at)),
+    efectivos_min: tiempos.length ? tiempos.reduce((t, x) => t + x.efectivos_min, 0) : null,
+    estimado: tiempos.some((x) => x.estimado), avisos: [...new Set(tiempos.flatMap((x) => x.avisos))],
+    siesta_min: sumar(siestas, (s) => minutosEntre(s.started_at, s.ended_at)),
+    despertares: cargado('awakenings'), despierto_min: cargado('awake_min'), conciliacion_min: cargado('latency_min'),
+    sesiones: delDia
   };
-  const noche = suma('night'), siesta = suma('nap');
-  return { fecha, cantidad: delDia.length, noche_min: noche, siesta_min: siesta,
-    total_min: noche === null && siesta === null ? null : (noche ?? 0) + (siesta ?? 0), sesiones: delDia };
 }
 
 // ---------- toque sobre el aviso del sueño ----------
-// El service worker guardó la hora EXACTA del toque (aunque la app estuviera cerrada). Acá se decide qué hacer con ella:
-// 'cerrar' = cerrar el registro en curso con esa hora; 'ignorar' = no corresponde, se descarta; 'corregir' = la hora es válida
-// pero el registro lleva más de 24 horas y la base no lo acepta: hay que corregirlo a mano. En los tres casos el toque se descarta
-// de la cola (si guardar falla por la conexión, quien llama NO lo descarta y se reintenta).
-export function decidirFinConToque({ sesion, toque, ahora }) {
-  const ignorar = (mensaje) => ({ accion: 'ignorar', ended_at: null, minutos: null, mensaje });
+// El service worker guardó la hora EXACTA del toque (aunque la app estuviera cerrada). Acá se decide qué hacer con ella según el estado
+// del registro en curso: en una noche que todavía no tiene hora de despertar, el toque es el DESPERTAR ('despertar'); en una noche
+// ya despierta o en una siesta, es el fin ('cerrar'). 'ignorar' = no corresponde, se descarta; 'corregir' = la hora es válida pero el
+// registro lleva más de 24 horas y la base no lo acepta: hay que corregirlo a mano. En todos los casos el toque se descarta de la
+// cola (si guardar falla por la conexión, quien llama NO lo descarta y se reintenta).
+export function decidirToqueSueno({ sesion, toque, ahora }) {
+  const nada = { woke_at: null, ended_at: null };
+  const ignorar = (mensaje) => ({ accion: 'ignorar', ...nada, mensaje });
   const ms = aMs(toque?.iso);
   if (ms === null) return ignorar('Un toque guardado tenía una hora inválida y se descartó.');
   const cuando = etiquetaInstante(toque.iso);
@@ -168,14 +289,19 @@ export function decidirFinConToque({ sesion, toque, ahora }) {
   const idAviso = toque.datos?.sesionId;
   if (idAviso && idAviso !== sesion.id) return ignorar(`El toque del aviso (${cuando}) era de otro registro de sueño: se descartó.`);
   if (ms <= aMs(sesion.started_at)) return ignorar(`La hora del toque (${cuando}) es anterior al inicio del registro en curso: se descartó. Si hace falta, corregí a mano.`);
+  // Un toque con la misma hora exacta que el despertar ya registrado es ESE mismo toque (por ejemplo, si se registró bien pero falló
+  // limpiar la cola): se descarta; si no, se tomaría por el toque de levantarte y cerraría el registro sin que lo hayas tocado.
+  if (sesion.woke_at && ms === aMs(sesion.woke_at)) return ignorar(`El toque del aviso (${cuando}) ya estaba registrado como tu despertar: se descartó.`);
+  if (sesion.woke_at && ms < aMs(sesion.woke_at)) return ignorar(`La hora del toque (${cuando}) es anterior a tu despertar: se descartó. Si hace falta, corregí a mano.`);
   if (aMs(ahora) !== null && ms > aMs(ahora) + TOLERANCIA_FUTURO) return ignorar(`La hora del toque (${cuando}) está en el futuro según el reloj del dispositivo: se descartó.`);
   if (ms - aMs(sesion.started_at) > MAX_HORAS * 3600000) {
-    return { accion: 'corregir', ended_at: null, minutos: null,
+    return { accion: 'corregir', ...nada,
       mensaje: `Tocaste el aviso (${cuando}), pero pasaron más de ${MAX_HORAS} horas desde que empezó (${etiquetaInstante(sesion.started_at)}). Usá «Corregir» para poner la hora real.` };
   }
-  const fin = new Date(ms).toISOString();
-  const minutos = minutosEntre(sesion.started_at, fin);
-  const noche = sesion.kind === 'night';
-  return { accion: 'cerrar', ended_at: fin, minutos,
-    mensaje: `Registrado desde el aviso: ${noche ? 'te levantaste' : 'terminaste la siesta'} a las ${horaTexto(fin)} (${noche ? 'dormiste' : 'la siesta duró'} ${formatoDuracion(minutos)}).` };
+  const hora = new Date(ms).toISOString();
+  if (sesion.kind === 'night' && !sesion.woke_at) {
+    return { accion: 'despertar', woke_at: hora, ended_at: null,
+      mensaje: `Registrado desde el aviso: te despertaste a las ${horaTexto(hora)} (${formatoDuracion(minutosEntre(sesion.started_at, hora))} desde que te acostaste). Cuando te levantes, tocá el aviso de nuevo.` };
+  }
+  return { accion: 'cerrar', woke_at: null, ended_at: hora, mensaje: mensajeCierre(sesion, hora, true) };
 }
