@@ -1,11 +1,13 @@
-// Módulo Vida: pestañas. Hoy «Sueño» (hito 4-1a) y «Avisos» (prueba de notificaciones, hito 4-1b); se suman Historial, acciones sociales
-// y más en los próximos hitos. Una dirección como #/vida/avisos abre esa pestaña directo (la usan los avisos al tocarlos).
+// Módulo Vida: pestañas. Hoy «Sueño» (hito 4-1a), «Historial» (4-2b) y «Avisos» (prueba de notificaciones, hito 4-1b); se suman las acciones
+// sociales y más en los próximos hitos. «Abrir» un día del Historial lleva a Sueño en esa fecha (con un botón para volver). Una dirección como #/vida/avisos abre esa pestaña directo (la usan los avisos al tocarlos).
 import { h } from '../../core/dom.js';
 import { renderSueno } from './sueno.js';
+import { renderHistorial } from './historial.js';
 import { renderAvisos } from './avisos.js';
 
 const TABS = [
   { id: 'sueno', nombre: 'Sueño', render: renderSueno },
+  { id: 'historial', nombre: 'Historial', render: renderHistorial },
   { id: 'avisos', nombre: 'Avisos', render: renderAvisos }
 ];
 
@@ -15,7 +17,7 @@ export function renderVida(el, ctx) {
   const nav = h('div', { class: 'tabs', role: 'tablist' });
   const cuerpo = h('div');
 
-  function ir(id) {
+  function ir(id, extra = {}) {
     actual = id;
     nav.replaceChildren(...TABS.map((x) => h('button', {
       class: 'tab' + (x.id === actual ? ' active' : ''), type: 'button', role: 'tab',
@@ -24,7 +26,8 @@ export function renderVida(el, ctx) {
     const nuevo = h('div');                              // cada pestaña dibuja en su propio contenedor
     cuerpo.replaceChildren(nuevo);
     const tab = TABS.find((x) => x.id === id);
-    Promise.resolve(tab.render(nuevo, ctx))
+    const abrirDia = (fecha) => ir('sueno', { fecha, volver: () => ir('historial') });
+    Promise.resolve(tab.render(nuevo, ctx, { ...extra, abrirDia }))
       .catch((e) => { nuevo.textContent = String(e?.message ?? e); });
   }
 

@@ -23,13 +23,13 @@ const ahoraISO = () => new Date().toISOString();
 const masUnDia = (iso) => new Date(Date.parse(iso) + 86400000).toISOString();
 let detener = null;                                        // quita los oyentes de la pantalla anterior
 
-export function renderSueno(cont) {
+export function renderSueno(cont, ctx, extra = {}) {         // extra.fecha = día con el que abrir; extra.volver = vuelve al Historial
   if (detener) detener();
   const msg = h('p', { class: 'error', role: 'alert' });
   const ok = h('p', { class: 'ok-msg', role: 'status' });
   const raiz = h('div');
   let token = 0;
-  let fecha = hoy();
+  let fecha = extra?.fecha ?? hoy();
   let datos = null;                                       // { abierta, delDia }
   let ocupado = false;                                    // evita registros duplicados por doble toque
   let formulario = null;                                  // null = cerrado · { id, abierta, valores } = cargando o corrigiendo a mano
@@ -246,6 +246,7 @@ export function renderSueno(cont) {
   function pintar() {
     const lista = resumenDia(datos.delDia, fecha).sesiones;
     raiz.replaceChildren(
+      ...(extra?.volver ? [h('div', { class: 'acciones' }, h('button', { class: 'btn btn-sec btn-sm', type: 'button', onClick: extra.volver }, '‹ Volver al historial'))] : []),
       tarjetaAhora(), msg, ok,
       formulario ? tarjetaFormulario()
         : h('div', { class: 'acciones' }, h('button', { class: 'btn btn-sec', type: 'button', onClick: () => abrirFormulario() }, 'Cargar a mano')),

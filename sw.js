@@ -1,6 +1,6 @@
 // Service Worker de Giro 180
 // Al cambiar archivos de la app, subí el número de VERSION para forzar la actualización.
-const VERSION = 'giro180-v0.26.0';
+const VERSION = 'giro180-v0.27.0';
 const ARCHIVOS = [
   './',
   'index.html',
@@ -60,6 +60,7 @@ const ARCHIVOS = [
   'js/modules/vida/index.js',
   'js/modules/vida/datos.js',
   'js/modules/vida/sueno.js',
+  'js/modules/vida/historial.js',
   'js/modules/vida/toques.js',
   'js/modules/vida/aviso_sueno.js',
   'js/modules/vida/avisos.js',

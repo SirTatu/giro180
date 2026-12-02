@@ -12,6 +12,7 @@
 //   HORAS EFECTIVAS = (hora de despertar − hora de acostarte) − minutos despierto. El rato que pasás en la cama después de
 //   despertarte NO cuenta. La conciliación se registra pero NO se resta (decisión del usuario). Si falta la hora de despertar se usa
 //   la de levantarte y el resultado queda marcado como estimado, con el motivo.
+// - Historial (4-2b): promedios de los últimos 7, 14 o 30 días solo sobre los días con dato, con las noches estimadas contadas y marcadas.
 // - Las funciones reciben «ahora» como texto ISO (por ejemplo new Date().toISOString()) para poder probarlas con horas fijas.
 import { sumarDias } from './fechas.js';
 
@@ -271,6 +272,89 @@ export function resumenDia(sesiones, fecha) {
     despertares: cargado('awakenings'), despierto_min: cargado('awake_min'), conciliacion_min: cargado('latency_min'),
     sesiones: delDia
   };
+}
+
+// ---------- historial por período (hito 4-2b) ----------
+// Los últimos N días terminando en «hasta» (inclusive). Cada día sale de resumenDia (un registro cuenta para el día en que TERMINÓ).
+// Los promedios se calculan SOLO sobre los días con dato (un día sin dato nunca cuenta como 0) y cada uno informa sobre cuántos días se
+// calculó (n) de cuántos tiene el período (total). Las horas efectivas incluyen las noches estimadas (sin hora de despertar o sin minutos
+// despierto) y dicen cuántas fueron: «estimadas». La hora de acostarte se promedia contando las horas anteriores a las 12:00 como del
+// día siguiente (23:30 y 00:30 dan 00:00, no 12:00): se asume que una noche empieza después del mediodía.
+export const PERIODOS = [7, 14, 30];
+export const PERIODO_DEFECTO = 14;
+const MEDIODIA = 12 * 60, DIA_MIN = 24 * 60;
+
+const aMinutosDelDia = (iso) => {
+  const t = horaTexto(iso);
+  return t ? Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)) : null;
+};
+
+// Minutos desde medianoche -> «HH:MM» (da la vuelta pasadas las 24 h). Sin dato: null.
+export function horaDeMinutos(min) {
+  if (min == null || Number.isNaN(min)) return null;
+  const m = ((Math.round(min) % DIA_MIN) + DIA_MIN) % DIA_MIN;
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+}
+
+// Promedio de cantidades: 2 -> «2» · 1.5 -> «1,5» · sin dato -> «—».
+export function formatoPromedio(n) {
+  if (n == null || Number.isNaN(n)) return '—';
+  const r = Math.round(n * 10) / 10;
+  return Number.isInteger(r) ? String(r) : String(r).replace('.', ',');
+}
+
+const mediaDe = (valores) => {
+  const v = valores.filter((x) => x !== null && x !== undefined);
+  return { n: v.length, media: v.length ? v.reduce((a, b) => a + b, 0) / v.length : null };
+};
+
+// sesiones: registros cerrados que terminaron en el período (los que no terminaron en él se ignoran solos). dias: cuántos días (entero ≥ 1).
+// Devuelve { desde, hasta, total, dias (el más reciente primero), promedios, dias_con_siesta }. Cada día = resumenDia + acostarse_min / acostarse_texto
+// (hora a la que te acostaste en la primera noche del día; null si no hubo noche).
+export function resumenPeriodo(sesiones, hasta, dias) {
+  if (!Number.isInteger(dias) || dias < 1) throw new RangeError('El período tiene que ser un número entero de días, 1 o más.');
+  const lista = [];
+  for (let i = 0; i < dias; i++) {
+    const r = resumenDia(sesiones, sumarDias(hasta, -i));
+    const primera = r.sesiones.find((s) => s.kind === 'night');
+    const acostarse = primera ? aMinutosDelDia(primera.started_at) : null;
+    lista.push({ ...r, acostarse_min: acostarse, acostarse_texto: horaDeMinutos(acostarse) });
+  }
+  const conEfectivas = lista.filter((d) => d.efectivos_min !== null);
+  const efectivas = mediaDe(conEfectivas.map((d) => d.efectivos_min));
+  const enCama = mediaDe(lista.map((d) => d.noche_min));
+  const despertares = mediaDe(lista.map((d) => d.despertares));
+  const conciliacion = mediaDe(lista.map((d) => d.conciliacion_min));
+  const acostarse = mediaDe(lista.map((d) => (d.acostarse_min === null ? null : d.acostarse_min < MEDIODIA ? d.acostarse_min + DIA_MIN : d.acostarse_min)));
+  const redondeado = (x) => (x.media === null ? null : Math.round(x.media));
+  return {
+    desde: sumarDias(hasta, -(dias - 1)), hasta, total: dias, dias: lista,
+    promedios: {
+      efectivos: { n: efectivas.n, valor: redondeado(efectivas), estimadas: conEfectivas.filter((d) => d.estimado).length },
+      en_cama: { n: enCama.n, valor: redondeado(enCama) },
+      despertares: { n: despertares.n, valor: despertares.media },
+      conciliacion: { n: conciliacion.n, valor: redondeado(conciliacion) },
+      acostarse: { n: acostarse.n, valor: acostarse.media === null ? null : Math.round(acostarse.media) % DIA_MIN, texto: horaDeMinutos(acostarse.media) }
+    },
+    dias_con_siesta: lista.filter((d) => d.siesta_min !== null).length
+  };
+}
+
+// Líneas de texto de un día del historial (para la lista). Solo muestra lo que hay: lo que falta no se escribe y nunca aparece como 0.
+// La segunda línea (si hay) explica por qué las horas efectivas son estimadas («≈»).
+export function lineasDia(d) {
+  if (!d?.cantidad) return ['Sin registros'];
+  const p = [];
+  if (d.acostarse_texto) p.push(`Te acostaste ${d.acostarse_texto}`);
+  if (d.noche_min !== null) p.push(`En cama ${formatoDuracion(d.noche_min)}`);
+  if (d.efectivos_min !== null) p.push(`Efectivas ${d.estimado ? '≈ ' : ''}${formatoDuracion(d.efectivos_min)}`);
+  if (d.despertares !== null) p.push(`${d.despertares} ${d.despertares === 1 ? 'despertar' : 'despertares'}`);
+  if (d.despierto_min !== null) p.push(`${formatoDuracion(d.despierto_min)} despierto`);
+  if (d.conciliacion_min !== null) p.push(`Conciliación ${formatoDuracion(d.conciliacion_min)}`);
+  if (d.siesta_min !== null) p.push(`Siestas ${formatoDuracion(d.siesta_min)}`);
+  const lineas = [p.join(' · ')];
+  if (d.efectivos_min !== null && d.estimado) lineas.push(`≈ Horas efectivas estimadas: ${d.avisos.join('; ')}.`);
+  return lineas;
 }
 
 // ---------- toque sobre el aviso del sueño ----------
