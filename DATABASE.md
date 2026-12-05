@@ -91,3 +91,10 @@ Horas efectivas = (`woke_at` − `started_at`) − `awake_min`; si falta `woke_a
 
 ## Vida → Historial (v0.27.0)
 - El hito 4-2b no cambia la base: no hay migraciones ni tablas nuevas. El Historial solo lee `sleep_sessions` (tabla ya exportable y con RLS) con la misma consulta de la pantalla de Sueño, hasta 30 días por vez (muy por debajo del límite de 1000 filas por consulta).
+
+## Acciones sociales (migración 015, v0.28.0)
+`social_types`: los tipos de acción social del usuario. `name` (obligatorio, 1 a 60 caracteres sin contar los espacios de los bordes), `archived` (por defecto false). Índice único `social_types_nombre_uq` sobre (usuario, nombre en minúsculas sin espacios de los bordes): no puede haber dos tipos con el mismo nombre. No se precarga ninguno; los tipos se archivan, no se borran.
+`social_actions`: una fila por acción social. `type_id` (obligatorio, referencia a `social_types` con `on delete restrict`: un tipo con acciones no se puede borrar), `type_name` (FOTO del nombre del tipo al registrar, 1 a 60 caracteres: renombrar el tipo no cambia el historial), `happened_at` (instante con zona; la app lo muestra y lo agrupa por día en hora de Argentina), y opcionales: `with_text` («con quién» en texto libre, hasta 120), `duration_min` (1 a 1440; vacío = sin duración, nunca 0) y `note` (hasta 500). Índice por (usuario, `happened_at`).
+Una acción cuenta para el día de Argentina en que ocurrió. Un día sin filas es «sin dato». Los minutos de un resumen suman solo las acciones con duración cargada.
+Las dos tablas tienen RLS (`user_id = auth.uid()`), el trigger `updated_at` y están en `TABLAS_EXPORT` (24 tablas exportables).
+Cómo aplicarla: exportar respaldo → ejecutar `015_sociales.sql` → ejecutar `016_test_rls_sociales.sql` (con tu User UID) → subir la app.

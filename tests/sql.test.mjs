@@ -100,7 +100,7 @@ test('los scripts de prueba mantienen el marcador del UID y cubren cada tabla nu
 
 // Cada migración nueva (005 en adelante) debe traer su script de prueba de seguridad (006, 008, ...): cubre cada tabla
 // creada, tiene el marcador del UID (nunca el UID real) y sus mensajes FALLO van de 1 a N sin saltos ni repetidos.
-for (const [nueva, prueba] of [['005_agua.sql', '006_test_rls_agua.sql'], ['007_alimentos.sql', '008_test_rls_alimentos.sql'], ['009_excedido.sql', '010_test_rls_excedido.sql'], ['011_sueno.sql', '012_test_rls_sueno.sql'], ['013_sueno_detalle.sql', '014_test_rls_sueno_detalle.sql']]) {
+for (const [nueva, prueba] of [['005_agua.sql', '006_test_rls_agua.sql'], ['007_alimentos.sql', '008_test_rls_alimentos.sql'], ['009_excedido.sql', '010_test_rls_excedido.sql'], ['011_sueno.sql', '012_test_rls_sueno.sql'], ['013_sueno_detalle.sql', '014_test_rls_sueno_detalle.sql'], ['015_sociales.sql', '016_test_rls_sociales.sql']]) {
   test(`${nueva}: su prueba ${prueba} cubre cada tabla, usa el marcador del UID y FALLO 1..N`, () => {
     assert.ok(crudo[nueva] && crudo[prueba], 'faltan archivos');
     assert.match(crudo[prueba], /yo uuid := 'PEGAR-AQUI-TU-USER-UID'::uuid;/);
@@ -158,4 +158,19 @@ test('013: solo agrega columnas opcionales y restricciones a sleep_sessions (no 
   for (const c of ['despertar', 'detalle_noche', 'despierto']) {
     assert.ok(sql.indexOf(`drop constraint if exists sleep_sessions_${c}_ck`) < sql.indexOf(`add constraint sleep_sessions_${c}_ck`), c);
   }
+});
+
+test('015: solo crea las dos tablas sociales (sin borrar ni tocar nada), con los límites y la regla de tipos únicos', () => {
+  const sql = crudo['015_sociales.sql'].replace(/--.*$/gm, '');
+  assert.ok(!/\bdrop\s+(table|column)\b/i.test(sql), 'no debe borrar tablas ni columnas');
+  assert.ok(!/\b(delete\s+from|truncate|update\s+public|alter table public\.(?!social_types|social_actions|%I))/i.test(sql), 'no debe borrar ni modificar filas ni otras tablas');
+  assert.deepEqual([...sql.matchAll(/create table(?: if not exists)? public\.(\w+)/gi)].map((m) => m[1]), ['social_types', 'social_actions']);
+  assert.match(sql, /create unique index if not exists social_types_nombre_uq on public\.social_types \(user_id, lower\(btrim\(name\)\)\);/);
+  assert.match(sql, /length\(btrim\(name\)\) between 1 and 60\b/);
+  assert.match(sql, /length\(btrim\(type_name\)\) between 1 and 60\b/);
+  assert.match(sql, /length\(with_text\) <= 120\b/);
+  assert.match(sql, /duration_min between 1 and 1440\b/);
+  assert.match(sql, /length\(note\) <= 500\b/);
+  assert.match(sql, /type_id uuid not null references public\.social_types\(id\) on delete restrict/);      // un tipo en uso no se borra: se archiva
+  assert.match(sql, /happened_at timestamptz not null/);
 });

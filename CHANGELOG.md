@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.28.0 — Etapa 4, hito 4-2c (Vida → Sociales: acciones sociales)
+- **Migración SQL 015** (`sql/015_sociales.sql`) y su prueba `sql/016_test_rls_sociales.sql` (29 comprobaciones; pide tu User UID). Crea 2 tablas nuevas con RLS (pasan a ser 24 las exportables): `social_types` (tipos de acción, editables, se archivan y no se borran; nombre único sin distinguir mayúsculas ni espacios de los bordes, 1 a 60 caracteres) y `social_actions` (una fila por acción: tipo, foto del nombre del tipo, fecha y hora, «con quién» de hasta 120 caracteres, duración de 1 a 1440 minutos y nota de hasta 500, todo opcional salvo tipo y momento). Un tipo con acciones no se puede borrar (`on delete restrict`). No toca nada existente.
+- **Pestaña nueva «Sociales»** en Vida (entre Historial y Avisos):
+  - **Registro rápido:** tocás un tipo y se guarda «ahora» (hora de Argentina). Queda un botón «Agregar detalles» para sumar con quién, duración y nota.
+  - **Cargar a mano:** formulario para acciones de otro momento (tipo, fecha y hora, con quién en texto libre, duración con botones rápidos de 15, 30, 60 y 90 minutos o el valor que quieras, nota). No acepta fechas futuras.
+  - **Corregir y borrar** cada acción (el borrado pide confirmación). El formulario conserva lo escrito si cambiás de día o si falla el guardado.
+  - **Tipos:** «Administrar tipos» (crear, renombrar, archivar y reactivar). Nada viene precargado: «Cargar tipos sugeridos» agrega a pedido conversación, salida o encuentro, llamada o mensaje, actividad en grupo y otro.
+  - **Foto del nombre:** cada acción guarda el nombre del tipo del momento. Renombrar o archivar un tipo después no cambia el historial, tampoco al corregir una acción vieja sin cambiarle el tipo.
+  - **Resumen por día y por semana** (lunes a domingo, con «Semana anterior / siguiente»; la semana futura está bloqueada): cantidad de acciones y minutos. Una acción cuenta para el día de Argentina en que ocurrió (una a las 23:30 es de ese día aunque en UTC ya sea el siguiente). Un día o una semana sin acciones es «—» (sin dato). Los minutos suman SOLO las acciones con duración cargada y el texto lo aclara («2 de 3 con duración»); si ninguna tiene duración, los minutos son «—», nunca 0.
+- **Decisiones del usuario aplicadas:** registro rápido con «ahora»; «con quién» en texto libre (las personas y los grupos van en el hito 4-2d); resumen por día y por semana; botones rápidos de duración.
+- Archivos nuevos: `js/core/sociales.js` (lógica pura), `js/modules/vida/datos_sociales.js`, `js/modules/vida/sociales.js`, `sql/015_sociales.sql`, `sql/016_test_rls_sociales.sql`, `tests/sociales.test.mjs`, `tests/sw_archivos.test.mjs`. Cambiados: `js/modules/vida/index.js` (pestaña), `js/core/exportar.js` (2 tablas), `js/core/gym.js` (`traducirError`: tipo repetido), `tests/sql.test.mjs`, `sw.js` (3 archivos nuevos), `js/version.js` y los documentos.
+- Pruebas: 270 en 21 archivos (22 nuevas: 17 de la lógica de Sociales, 2 estáticas del SQL y 3 que vigilan que `sw.js` liste exactamente los archivos de la app, que antes se revisaba a mano). Service Worker v0.28.0 (79 entradas).
+- Cómo aplicarlo: exportar respaldo (Ajustes) → ejecutar `015_sociales.sql` → ejecutar `016_test_rls_sociales.sql` con tu User UID (tiene que decir «Success. No rows returned») → subir la app.
+
 ## 0.27.0 — Etapa 4, hito 4-2b (Vida → Historial de sueño)
 - **Sin migración SQL:** solo lee `sleep_sessions` (no hay tablas ni columnas nuevas; no hay nada que ejecutar en Supabase).
 - **Pestaña nueva «Historial»** en Vida (entre Sueño y Avisos): selector de **7, 14 o 30 días** (14 por defecto; se recuerda mientras la página siga abierta), promedios arriba y una fila por día abajo (el más reciente primero).

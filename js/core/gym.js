@@ -40,6 +40,7 @@ export function traducirError(e) {
     if (/routines_nombre_uq/.test(m)) return 'Ya existe una rutina con ese nombre.';
     if (/water_containers_nombre_uq/.test(m)) return 'Ya existe una botella con ese nombre.';
     if (/sleep_sessions_abierta_uq/.test(m)) return 'Ya hay un registro de sueño en curso.';
+    if (/social_types_nombre_uq/.test(m)) return 'Ya existe un tipo con ese nombre.';
     if (/food_portions_nombre_uq/.test(m)) return 'Ese alimento ya tiene una porción con ese nombre.';
     if (/foods_nombre_uq/.test(m)) return 'Ya existe un alimento con ese nombre.';
     if (/foods_macros_suma_ck/.test(m)) return 'Carbohidratos, proteínas y grasas no pueden sumar más de 100 por cada 100 g (o ml).';

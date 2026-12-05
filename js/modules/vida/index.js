@@ -1,13 +1,15 @@
-// Módulo Vida: pestañas. Hoy «Sueño» (hito 4-1a), «Historial» (4-2b) y «Avisos» (prueba de notificaciones, hito 4-1b); se suman las acciones
-// sociales y más en los próximos hitos. «Abrir» un día del Historial lleva a Sueño en esa fecha (con un botón para volver). Una dirección como #/vida/avisos abre esa pestaña directo (la usan los avisos al tocarlos).
+// Módulo Vida: pestañas. Hoy «Sueño» (hito 4-1a), «Historial» (4-2b), «Sociales» (acciones sociales, hito 4-2c) y «Avisos» (prueba de
+// notificaciones, hito 4-1b); se suman más en los próximos hitos. «Abrir» un día del Historial lleva a Sueño en esa fecha (con un botón para volver). Una dirección como #/vida/avisos abre esa pestaña directo (la usan los avisos al tocarlos).
 import { h } from '../../core/dom.js';
 import { renderSueno } from './sueno.js';
 import { renderHistorial } from './historial.js';
+import { renderSociales } from './sociales.js';
 import { renderAvisos } from './avisos.js';
 
 const TABS = [
   { id: 'sueno', nombre: 'Sueño', render: renderSueno },
   { id: 'historial', nombre: 'Historial', render: renderHistorial },
+  { id: 'sociales', nombre: 'Sociales', render: renderSociales },
   { id: 'avisos', nombre: 'Avisos', render: renderAvisos }
 ];
 

@@ -30,7 +30,10 @@ export const TABLAS_EXPORT = [
   { tabla: 'foods', orden: 'id', etiqueta: 'Nutri: alimentos' },
   { tabla: 'food_portions', orden: 'id', etiqueta: 'Nutri: porciones de alimentos' },
   // Etapa 4, hito 4-1a (migración 011)
-  { tabla: 'sleep_sessions', orden: 'id', etiqueta: 'Vida: sueño (noches y siestas)' }
+  { tabla: 'sleep_sessions', orden: 'id', etiqueta: 'Vida: sueño (noches y siestas)' },
+  // Etapa 4, hito 4-2c (migración 015)
+  { tabla: 'social_types', orden: 'id', etiqueta: 'Vida: tipos de acción social' },
+  { tabla: 'social_actions', orden: 'id', etiqueta: 'Vida: acciones sociales' }
 ];
 
 // Formato del CSV pensado para Excel en español de Argentina (separador de listas «;» y coma decimal).
