@@ -52,7 +52,9 @@ export function decidirRapida({ tipo, ahora }) {
 
 // Valida el formulario (todo como texto). accionActual: la acción que se corrige (si el tipo no cambia, conserva la foto de su nombre).
 // Un tipo archivado solo se acepta si es el que ya tenía la acción.
-export function validarAccion({ tipoId, cuando, conQuien, duracion, nota }, { tipos, ahora, accionActual = null }) {
+// Desde el 4-2d también valida el grupo (grupoId, '' = sin grupo) y las personas (personasIds): un grupo o una persona archivados solo se aceptan si ya
+// estaban en la acción (accionActual.group_id y personasActuales, ids de las personas que ya tenía). Devuelve además group_id y person_ids (sin repetidos).
+export function validarAccion({ tipoId, cuando, conQuien, duracion, nota, grupoId = '', personasIds = [] }, { tipos, ahora, accionActual = null, grupos = [], personas = [], personasActuales = [] }) {
   const mal = (error) => ({ error, datos: null });
   const tipo = (tipos ?? []).find((t) => t.id === tipoId);
   if (!tipo) return mal('Elegí un tipo.');
@@ -75,13 +77,26 @@ export function validarAccion({ tipoId, cuando, conQuien, duracion, nota }, { ti
     if (minutos < 1) return mal('La duración tiene que ser de 1 minuto o más (o dejala vacía).');
     if (minutos > MAX_DURACION_SOCIAL) return mal(`La duración no puede pasar de ${MAX_DURACION_SOCIAL} minutos (24 horas).`);
   }
+  let grupoElegido = null;
+  if (grupoId) {
+    grupoElegido = (grupos ?? []).find((g) => g.id === grupoId);
+    if (!grupoElegido) return mal('El grupo elegido ya no existe. Actualizá la pantalla.');
+    if (grupoElegido.archived && grupoElegido.id !== accionActual?.group_id) return mal(`El grupo «${grupoElegido.name}» está archivado: elegí otro o reactivalo.`);
+  }
+  const ids = [...new Set(personasIds ?? [])];
+  for (const id of ids) {
+    const persona = (personas ?? []).find((x) => x.id === id);
+    if (!persona) return mal('Una de las personas elegidas ya no existe. Actualizá la pantalla.');
+    if (persona.archived && !(personasActuales ?? []).includes(id)) return mal(`«${persona.name}» está archivada: sacala de la selección o reactivala.`);
+  }
   const nombreFoto = accionActual && accionActual.type_id === tipo.id ? accionActual.type_name : tipo.name;
-  return { error: null, datos: { type_id: tipo.id, type_name: nombreFoto, happened_at: instante, with_text: con || null, duration_min: minutos, note: textoNota || null } };
+  return { error: null, datos: { type_id: tipo.id, type_name: nombreFoto, happened_at: instante, with_text: con || null, duration_min: minutos, note: textoNota || null, group_id: grupoElegido ? grupoElegido.id : null, person_ids: ids } };
 }
 
-// Valores iniciales del formulario para corregir una acción (todo como texto, vacío si no hay dato).
-export const formularioDeAccion = (a) => ({
-  tipoId: a.type_id, cuando: instanteALocal(a.happened_at) ?? '', conQuien: a.with_text ?? '', duracion: comoTexto(a.duration_min), nota: a.note ?? ''
+// Valores iniciales del formulario para corregir una acción (todo como texto, vacío si no hay dato). personas: las filas de social_action_people de la acción.
+export const formularioDeAccion = (a, personas = []) => ({
+  tipoId: a.type_id, cuando: instanteALocal(a.happened_at) ?? '', conQuien: a.with_text ?? '', duracion: comoTexto(a.duration_min), nota: a.note ?? '',
+  grupoId: a.group_id ?? '', personasIds: personas.map((p) => p.person_id)
 });
 
 // ---------- resumen por día y por semana ----------
@@ -115,10 +130,15 @@ export function resumenSemana(acciones, fecha) {
 export const limitesSemana = (fecha) => ({ desde: limitesDelDia(lunesDe(fecha)).desde, hasta: limitesDelDia(sumarDias(lunesDe(fecha), 7)).desde });
 
 // ---------- textos ----------
-// Una acción en la lista: «14:30 · Conversación · con Ana · 30 min» y, si tiene nota, una segunda línea con la nota.
-export function lineasAccion(a) {
+// Una acción en la lista: «14:30 · Conversación · grupo Amigos · con Ana, Beto · 30 min» y, si tiene nota, una segunda línea con la nota.
+// personas: las filas de social_action_people de la acción (con la foto de su nombre). El texto libre del 4-2c se muestra como antes («con …»;
+// «texto: …» si además hay personas).
+export function lineasAccion(a, personas = []) {
   const p = [horaTexto(a.happened_at) ?? '—', a.type_name];
-  if (a.with_text) p.push(`con ${a.with_text}`);
+  if (a.group_name) p.push(`grupo ${a.group_name}`);
+  const nombres = personas.map((x) => x.person_name).sort((x, y) => String(x).localeCompare(String(y), 'es'));
+  if (nombres.length) p.push(`con ${nombres.join(', ')}`);
+  if (a.with_text) p.push(nombres.length ? `texto: ${a.with_text}` : `con ${a.with_text}`);
   if (a.duration_min !== null && a.duration_min !== undefined) p.push(formatoDuracion(a.duration_min));
   return a.note ? [p.join(' · '), a.note] : [p.join(' · ')];
 }

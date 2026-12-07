@@ -100,7 +100,7 @@ test('los scripts de prueba mantienen el marcador del UID y cubren cada tabla nu
 
 // Cada migración nueva (005 en adelante) debe traer su script de prueba de seguridad (006, 008, ...): cubre cada tabla
 // creada, tiene el marcador del UID (nunca el UID real) y sus mensajes FALLO van de 1 a N sin saltos ni repetidos.
-for (const [nueva, prueba] of [['005_agua.sql', '006_test_rls_agua.sql'], ['007_alimentos.sql', '008_test_rls_alimentos.sql'], ['009_excedido.sql', '010_test_rls_excedido.sql'], ['011_sueno.sql', '012_test_rls_sueno.sql'], ['013_sueno_detalle.sql', '014_test_rls_sueno_detalle.sql'], ['015_sociales.sql', '016_test_rls_sociales.sql']]) {
+for (const [nueva, prueba] of [['005_agua.sql', '006_test_rls_agua.sql'], ['007_alimentos.sql', '008_test_rls_alimentos.sql'], ['009_excedido.sql', '010_test_rls_excedido.sql'], ['011_sueno.sql', '012_test_rls_sueno.sql'], ['013_sueno_detalle.sql', '014_test_rls_sueno_detalle.sql'], ['015_sociales.sql', '016_test_rls_sociales.sql'], ['017_personas_grupos.sql', '018_test_rls_personas_grupos.sql']]) {
   test(`${nueva}: su prueba ${prueba} cubre cada tabla, usa el marcador del UID y FALLO 1..N`, () => {
     assert.ok(crudo[nueva] && crudo[prueba], 'faltan archivos');
     assert.match(crudo[prueba], /yo uuid := 'PEGAR-AQUI-TU-USER-UID'::uuid;/);
@@ -173,4 +173,42 @@ test('015: solo crea las dos tablas sociales (sin borrar ni tocar nada), con los
   assert.match(sql, /length\(note\) <= 500\b/);
   assert.match(sql, /type_id uuid not null references public\.social_types\(id\) on delete restrict/);      // un tipo en uso no se borra: se archiva
   assert.match(sql, /happened_at timestamptz not null/);
+});
+
+test('017: crea 4 tablas y 2 columnas opcionales, con claves compuestas (mismo usuario), límites y la función atómica', () => {
+  const sql = crudo['017_personas_grupos.sql'].replace(/--.*$/gm, '');
+  assert.ok(!/\bdrop\s+(table|column)\b/i.test(sql), 'no debe borrar tablas ni columnas');
+  assert.ok(!/\b(delete\s+from|truncate|update\s+public)\b/i.test(sql.replace(/create or replace function[\s\S]*?end \$\$;/i, '')), 'no debe borrar ni modificar filas fuera de la función');
+  assert.deepEqual([...sql.matchAll(/create table(?: if not exists)? public\.(\w+)/gi)].map((m) => m[1]), ['social_people', 'social_groups', 'social_group_members', 'social_action_people']);
+  for (const col of ['group_id uuid', 'group_name text']) assert.match(sql, new RegExp(`alter table public\\.social_actions add column if not exists ${col};`));      // opcionales: sin NOT NULL
+  assert.match(sql, /create unique index if not exists social_people_nombre_uq on public\.social_people \(user_id, lower\(btrim\(name\)\)\);/);
+  assert.match(sql, /create unique index if not exists social_groups_nombre_uq on public\.social_groups \(user_id, lower\(btrim\(name\)\)\);/);
+  assert.match(sql, /create unique index if not exists social_group_members_uq on public\.social_group_members \(group_id, person_id\);/);
+  assert.match(sql, /create unique index if not exists social_action_people_uq on public\.social_action_people \(action_id, person_id\);/);
+  for (const t of ['social_people', 'social_groups', 'social_actions']) assert.match(sql, new RegExp(`create unique index if not exists ${t}_id_user_uq on public\\.${t} \\(id, user_id\\);`));
+  assert.match(sql, /length\(btrim\(name\)\) between 1 and 60\b/);
+  assert.match(sql, /length\(btrim\(person_name\)\) between 1 and 60\b/);
+  assert.match(sql, /\(group_id is null and group_name is null\) or \(group_id is not null and group_name is not null and length\(btrim\(group_name\)\) between 1 and 60\)/);
+  // personas y grupos en uso no se borran (restrict); sus filas dependientes sí se van con ellos (cascade)
+  assert.match(sql, /social_actions_grupo_fk foreign key \(group_id, user_id\) references public\.social_groups \(id, user_id\) on delete restrict/);
+  assert.match(sql, /social_group_members_grupo_fk foreign key \(group_id, user_id\) references public\.social_groups \(id, user_id\) on delete cascade/);
+  assert.match(sql, /social_group_members_persona_fk foreign key \(person_id, user_id\) references public\.social_people \(id, user_id\) on delete restrict/);
+  assert.match(sql, /social_action_people_accion_fk foreign key \(action_id, user_id\) references public\.social_actions \(id, user_id\) on delete cascade/);
+  assert.match(sql, /social_action_people_persona_fk foreign key \(person_id, user_id\) references public\.social_people \(id, user_id\) on delete restrict/);
+  // la función: security invoker, sin search_path abierto, y las tres decisiones de la foto
+  assert.match(sql, /function public\.guardar_accion_social\([\s\S]*?security invoker\s+set search_path = ''/);
+  assert.match(sql, /v_old\.group_id is not distinct from p_group_id then\s+v_gname := v_old\.group_name/);
+  assert.match(sql, /select count\(\*\) into v_n from public\.social_action_people where action_id = v_id;\s+if v_n <> cardinality\(v_ids\) then\s+raise exception/);
+  assert.match(sql, /and not p\.archived/);
+});
+
+test('018: prueba la función, las restricciones y la RLS de cada tabla nueva', () => {
+  const sql = crudo['018_test_rls_personas_grupos.sql'];
+  for (const t of ['social_people', 'social_groups', 'social_group_members', 'social_action_people']) {
+    assert.match(sql, new RegExp(`select count\\(\\*\\) into n from public\\.${t}\\b[^;]*;\\s+if n <> 0 then raise exception 'FALLO \\d+: un ajeno ve`), `${t}: un ajeno no debe ver nada`);
+    assert.match(sql, new RegExp(`select count\\(\\*\\) into n from public\\.${t};\\s+exception when insufficient_privilege|begin select count\\(\\*\\) into n from public\\.${t};`), `${t}: el anónimo no debe leer`);
+    assert.match(sql, new RegExp(`insert into public\\.${t} \\(user_id,[^;]*values \\(yo,`), `${t}: un ajeno no debe escribir en mi cuenta`);
+  }
+  assert.match(sql, /set local role anon;[\s\S]*guardar_accion_social/);        // el anónimo no puede ejecutar la función
+  assert.match(sql, /un ajeno pudo corregir una acción mía con la función/);
 });

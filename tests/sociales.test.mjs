@@ -56,8 +56,8 @@ test('decidirRapida: guarda «ahora» sin con quién, duración ni nota; rechaza
 test('validarAccion: formulario completo y mínimo', () => {
   const r = valida({ conQuien: '  Ana ', duracion: ' 45 ', nota: ' charla larga ' });
   assert.equal(r.error, null);
-  assert.deepEqual(r.datos, { type_id: 't1', type_name: 'Conversación', happened_at: '2026-03-11T12:30:00.000Z', with_text: 'Ana', duration_min: 45, note: 'charla larga' });
-  assert.deepEqual(valida({}).datos, { type_id: 't1', type_name: 'Conversación', happened_at: '2026-03-11T12:30:00.000Z', with_text: null, duration_min: null, note: null });
+  assert.deepEqual(r.datos, { type_id: 't1', type_name: 'Conversación', happened_at: '2026-03-11T12:30:00.000Z', with_text: 'Ana', duration_min: 45, note: 'charla larga', group_id: null, person_ids: [] });
+  assert.deepEqual(valida({}).datos, { type_id: 't1', type_name: 'Conversación', happened_at: '2026-03-11T12:30:00.000Z', with_text: null, duration_min: null, note: null, group_id: null, person_ids: [] });
 });
 
 test('validarAccion: tipo (ausente, archivado) y foto del nombre al corregir', () => {
@@ -101,8 +101,8 @@ test('validarAccion: duración (vacía = sin dato; 1 a 1440), con quién (120) y
 
 test('formularioDeAccion: valores del formulario, vacío donde no hay dato', () => {
   const a = { type_id: 't1', type_name: 'Conversación', happened_at: '2026-03-11T12:30:00.000Z', with_text: 'Ana', duration_min: 45, note: 'hola' };
-  assert.deepEqual(formularioDeAccion(a), { tipoId: 't1', cuando: '2026-03-11T09:30', conQuien: 'Ana', duracion: '45', nota: 'hola' });
-  assert.deepEqual(formularioDeAccion({ ...a, with_text: null, duration_min: null, note: null }), { tipoId: 't1', cuando: '2026-03-11T09:30', conQuien: '', duracion: '', nota: '' });
+  assert.deepEqual(formularioDeAccion(a), { tipoId: 't1', cuando: '2026-03-11T09:30', conQuien: 'Ana', duracion: '45', nota: 'hola', grupoId: '', personasIds: [] });
+  assert.deepEqual(formularioDeAccion({ ...a, with_text: null, duration_min: null, note: null }), { tipoId: 't1', cuando: '2026-03-11T09:30', conQuien: '', duracion: '', nota: '', grupoId: '', personasIds: [] });
   // ida y vuelta: lo que se muestra para corregir se vuelve a guardar igual
   assert.equal(valida(formularioDeAccion(a)).datos.happened_at, a.happened_at);
 });
@@ -182,4 +182,53 @@ test('textos: líneas de una acción y resumen', () => {
 test('traducirError: un tipo repetido en la base se explica con palabras', () => {
   const e = { code: '23505', message: 'duplicate key value violates unique constraint "social_types_nombre_uq"' };
   assert.equal(traducirError(e), 'Ya existe un tipo con ese nombre.');
+});
+
+// ---------- hito 4-2d: grupo y personas en la acción ----------
+const grupos = [{ id: 'g1', name: 'Amigos', archived: false }, { id: 'g2', name: 'Viejo grupo', archived: true }];
+const gente = [{ id: 'ana', name: 'Ana' }, { id: 'beto', name: 'Beto' }, { id: 'carla', name: 'Carla', archived: true }];
+const conPG = (extra, opc = {}) => valida(extra, { grupos, personas: gente, ...opc });
+
+test('validarAccion: grupo y personas válidos (sin repetidos, el orden no importa) y vacíos por defecto', () => {
+  const r = conPG({ grupoId: 'g1', personasIds: ['beto', 'ana', 'beto'] });
+  assert.equal(r.error, null);
+  assert.equal(r.datos.group_id, 'g1');
+  assert.deepEqual(r.datos.person_ids, ['beto', 'ana']);
+  const sin = conPG({});
+  assert.equal(sin.datos.group_id, null); assert.deepEqual(sin.datos.person_ids, []);
+  const soloPersonas = conPG({ personasIds: ['ana'] });                          // personas sueltas, sin grupo
+  assert.equal(soloPersonas.datos.group_id, null); assert.deepEqual(soloPersonas.datos.person_ids, ['ana']);
+  const soloGrupo = conPG({ grupoId: 'g1' });                                      // grupo sin ninguna persona tildada: es válido
+  assert.equal(soloGrupo.error, null); assert.deepEqual(soloGrupo.datos.person_ids, []);
+});
+
+test('validarAccion: grupo o persona inexistente o archivado (solo se aceptan si ya estaban en la acción)', () => {
+  assert.equal(conPG({ grupoId: 'nada' }).error, 'El grupo elegido ya no existe. Actualizá la pantalla.');
+  assert.equal(conPG({ personasIds: ['nadie'] }).error, 'Una de las personas elegidas ya no existe. Actualizá la pantalla.');
+  assert.equal(conPG({ grupoId: 'g2' }).error, 'El grupo «Viejo grupo» está archivado: elegí otro o reactivalo.');
+  assert.equal(conPG({ personasIds: ['carla'] }).error, '«Carla» está archivada: sacala de la selección o reactivala.');
+  // corregir una acción que ya tenía ese grupo / esa persona: se acepta
+  assert.equal(conPG({ grupoId: 'g2' }, { accionActual: { type_id: 't1', type_name: 'X', group_id: 'g2' } }).error, null);
+  assert.equal(conPG({ personasIds: ['carla'] }, { personasActuales: ['carla'] }).error, null);
+  // pero otra persona archivada, no
+  assert.match(conPG({ personasIds: ['carla', 'ana'] }, { personasActuales: ['ana'] }).error, /Carla/);
+  // sin las listas (pantalla sin personas y grupos disponibles) y sin elegir nada: como antes
+  assert.equal(validarAccion(form(), { tipos, ahora: AHORA }).error, null);
+});
+
+test('formularioDeAccion con personas y grupo; ida y vuelta por validarAccion', () => {
+  const a = { type_id: 't1', type_name: 'Conversación', happened_at: '2026-03-11T12:30:00.000Z', with_text: null, duration_min: null, note: null, group_id: 'g1', group_name: 'Amigos' };
+  const f = formularioDeAccion(a, [{ person_id: 'ana', person_name: 'Ana' }, { person_id: 'beto', person_name: 'Beto' }]);
+  assert.equal(f.grupoId, 'g1'); assert.deepEqual(f.personasIds, ['ana', 'beto']);
+  const r = conPG(f);
+  assert.equal(r.error, null); assert.equal(r.datos.group_id, 'g1'); assert.deepEqual(r.datos.person_ids, ['ana', 'beto']);
+});
+
+test('lineasAccion con grupo y personas (nombres de la foto, en orden) y con texto libre', () => {
+  const a = { ...acc('z', '2026-03-09T13:00:00Z', 30), group_name: 'Amigos' };
+  assert.deepEqual(lineasAccion(a, [{ person_name: 'Beto' }, { person_name: 'Ana' }]), ['10:00 · Conversación · grupo Amigos · con Ana, Beto · 30 min']);
+  assert.deepEqual(lineasAccion({ ...acc('y', '2026-03-09T13:00:00Z', null), group_name: 'Amigos' }), ['10:00 · Conversación · grupo Amigos']);      // grupo sin ninguna persona
+  assert.deepEqual(lineasAccion(acc('x', '2026-03-09T13:00:00Z', null), [{ person_name: 'Ana' }]), ['10:00 · Conversación · con Ana']);
+  assert.deepEqual(lineasAccion({ ...acc('w', '2026-03-09T13:00:00Z', null), with_text: 'y otros' }, [{ person_name: 'Ana' }]), ['10:00 · Conversación · con Ana · texto: y otros']);
+  assert.deepEqual(lineasAccion({ ...acc('v', '2026-03-09T13:00:00Z', null), with_text: 'Dani' }), ['10:00 · Conversación · con Dani']);          // como en el 4-2c
 });

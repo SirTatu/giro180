@@ -33,7 +33,12 @@ export const TABLAS_EXPORT = [
   { tabla: 'sleep_sessions', orden: 'id', etiqueta: 'Vida: sueño (noches y siestas)' },
   // Etapa 4, hito 4-2c (migración 015)
   { tabla: 'social_types', orden: 'id', etiqueta: 'Vida: tipos de acción social' },
-  { tabla: 'social_actions', orden: 'id', etiqueta: 'Vida: acciones sociales' }
+  { tabla: 'social_actions', orden: 'id', etiqueta: 'Vida: acciones sociales' },
+  // Etapa 4, hito 4-2d (migración 017)
+  { tabla: 'social_people', orden: 'id', etiqueta: 'Vida: personas' },
+  { tabla: 'social_groups', orden: 'id', etiqueta: 'Vida: grupos' },
+  { tabla: 'social_group_members', orden: 'id', etiqueta: 'Vida: integrantes de grupos' },
+  { tabla: 'social_action_people', orden: 'id', etiqueta: 'Vida: personas de cada acción social' }
 ];
 
 // Formato del CSV pensado para Excel en español de Argentina (separador de listas «;» y coma decimal).
