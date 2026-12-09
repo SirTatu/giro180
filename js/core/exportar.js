@@ -38,7 +38,9 @@ export const TABLAS_EXPORT = [
   { tabla: 'social_people', orden: 'id', etiqueta: 'Vida: personas' },
   { tabla: 'social_groups', orden: 'id', etiqueta: 'Vida: grupos' },
   { tabla: 'social_group_members', orden: 'id', etiqueta: 'Vida: integrantes de grupos' },
-  { tabla: 'social_action_people', orden: 'id', etiqueta: 'Vida: personas de cada acción social' }
+  { tabla: 'social_action_people', orden: 'id', etiqueta: 'Vida: personas de cada acción social' },
+  // Etapa 4, hito 4-3 (migración 019)
+  { tabla: 'sleep_exceptions', orden: 'id', etiqueta: 'Vida: noches justificadas (alerta de sueño)' }
 ];
 
 // Formato del CSV pensado para Excel en español de Argentina (separador de listas «;» y coma decimal).

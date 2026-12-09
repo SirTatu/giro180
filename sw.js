@@ -1,6 +1,6 @@
 // Service Worker de Giro 180
 // Al cambiar archivos de la app, subí el número de VERSION para forzar la actualización.
-const VERSION = 'giro180-v0.29.0';
+const VERSION = 'giro180-v0.30.0';
 const ARCHIVOS = [
   './',
   'index.html',
@@ -28,6 +28,7 @@ const ARCHIVOS = [
   'js/core/cuerpo.js',
   'js/core/nutri.js',
   'js/core/agua.js',
+  'js/core/alerta_sueno.js',
   'js/core/areas.js',
   'js/core/alimentos.js',
   'js/core/macros.js',
@@ -35,6 +36,7 @@ const ARCHIVOS = [
   'js/core/avisos.js',
   'js/core/personas.js',
   'js/core/sociales.js',
+  'js/core/vida_areas.js',
   'js/modules/central/index.js',
   'js/modules/central/datos.js',
   'js/modules/central/hoy.js',
@@ -49,6 +51,7 @@ const ARCHIVOS = [
   'js/modules/central/objetivos.js',
   'js/modules/central/compromisos.js',
   'js/modules/central/decisiones.js',
+  'js/modules/compartido/alerta_sueno.js',
   'js/modules/compartido/habitos.js',
   'js/modules/nutri/index.js',
   'js/modules/nutri/datos.js',
@@ -64,6 +67,8 @@ const ARCHIVOS = [
   'js/modules/vida/sueno.js',
   'js/modules/vida/historial.js',
   'js/modules/vida/datos_sociales.js',
+  'js/modules/vida/alerta.js',
+  'js/modules/vida/datos_excepciones.js',
   'js/modules/vida/personas.js',
   'js/modules/vida/sociales.js',
   'js/modules/vida/toques.js',

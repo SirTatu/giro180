@@ -9,10 +9,13 @@ import * as D from './datos.js';
 import * as GD from '../gym/datos.js';
 import * as ND from '../nutri/datos.js';
 import { medidasDesde } from '../compartido/medidas.js';
+import { leerAlerta } from '../compartido/alerta_sueno.js';
+import * as VD from '../vida/datos_sociales.js';
+import { limitesDelDia } from '../../core/sueno.js';
 
 const ddmm = (f) => { const [, m, d] = f.split('-'); return `${Number(d)}/${Number(m)}`; };
 
-// Datos reales de Gym y Nutri para los informes. Cada parte es OPCIONAL: si una no se puede leer queda en null y el informe
+// Datos reales de Gym, Nutri y Vida para los informes. Cada parte es OPCIONAL: si una no se puede leer queda en null y el informe
 // lo dice («no se pudieron leer»), sin bloquear los hábitos ni mostrar un 0 inventado. Nunca lanza error.
 async function cargarExtras(lunes, desde, hasta) {
   const val = (r) => (r.status === 'fulfilled' ? r.value : null);
@@ -24,7 +27,10 @@ async function cargarExtras(lunes, desde, hasta) {
     sesiones = sesiones.filter((x) => x.performed_on <= hasta);
     try { sets = await GD.setsDe(sesiones.map((x) => x.id)); } catch { sesiones = null; }
   }
-  return { sesiones, sets, ejercicios: val(rEj), comidas: val(rCom), tomas: val(rTom), medidas: val(rMed) };
+  // Vida (hito 4-3): sueño (registros de los últimos 90 días, noches justificadas y ajustes) y acciones sociales. Cada parte es OPCIONAL.
+  const [rAle, rSoc] = await Promise.allSettled([leerAlerta(hasta), VD.accionesEntre(limitesDelDia(desde).desde, limitesDelDia(hasta).hasta)]);
+  const sueno = val(rAle) ? { sesiones: val(rAle).sesiones, excepciones: val(rAle).excepciones, ajustes: val(rAle).ajustes } : null;
+  return { sesiones, sets, ejercicios: val(rEj), comidas: val(rCom), tomas: val(rTom), medidas: val(rMed), sueno, sociales: val(rSoc) ? { acciones: val(rSoc) } : null };
 }
 
 const NOMBRE_TIPO = {
@@ -173,11 +179,11 @@ export function renderInformes(cont, ctx) {
       nav,
       h('p', { class: 'nota' }, 'Cada informe está en Markdown: copialo y pegalo en el chat del especialista. Un dato sin registrar figura como tal, nunca como incumplimiento.'),
       ...(areas.faltantes.length ? [h('p', { class: 'error' }, `No se pudieron leer: ${areas.faltantes.join(', ')}. Esos datos figuran como «no se pudieron leer» en los informes. Probá de nuevo más tarde.`)] : []),
-      tarjeta('INFORME GENERAL', 'Para el chat Central. Resumen corto de la semana, con datos reales de Gym y Nutri.', general, null, true),
-      tarjeta('Registro diario consolidado', 'Lo registrado en un día, con Gym, Nutri, ánimo, energía y notas.', diario, selDia),
+      tarjeta('INFORME GENERAL', 'Para el chat Central. Resumen corto de la semana, con datos reales de Gym, Nutri y Vida.', general, null, true),
+      tarjeta('Registro diario consolidado', 'Lo registrado en un día, con Gym, Nutri, Vida, ánimo, energía y notas.', diario, selDia),
       tarjeta('Resumen semanal', 'Totales de la semana, tu revisión y tus prioridades.', semanal),
-      tarjeta('Comparación con la semana anterior', 'Cambios frente a la semana previa (en curso: mismos días), incluidos entrenos, pasos, proteína, agua y peso.', comparacion),
-      tarjeta('Indicadores por área', 'Cumplimiento de cada módulo, detalle por hábito y datos reales de Gym y Nutri.', areasP),
+      tarjeta('Comparación con la semana anterior', 'Cambios frente a la semana previa (en curso: mismos días), incluidos entrenos, pasos, proteína, agua, peso y sueño.', comparacion),
+      tarjeta('Indicadores por área', 'Cumplimiento de cada módulo, detalle por hábito y datos reales de Gym, Nutri y Vida.', areasP),
       tarjeta('Nota para un especialista', 'Elegí el chat al que se lo vas a pegar.', nota, selEsp)
     );
   }

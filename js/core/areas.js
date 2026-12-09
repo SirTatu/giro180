@@ -6,6 +6,7 @@ import { resumenSerie, textoObjetivo } from './estados.js';
 import { buscarHabitoPasos, resumenPasos, tendenciaMedidas, formatoDelta } from './cuerpo.js';
 import { MACROS, totalesMacros, totalesMacrosPorDia } from './alimentos.js';
 import { NOTA_AUTO_MACRO, buscarHabitoMacro, estadoMacro, notaMacro, resumenMacroPeriodo } from './macros.js';
+import { vidaArea, hayDatosVida, lineasVida, fragmentosVida, comparacionVida, lineasDiaVida } from './vida_areas.js';
 import { buscarHabitoAgua, totalesPorDia as tomasPorDia, metaEnMl, formatoMl, totalAgua, estadoAgua } from './agua.js';
 
 const pl = (n, s, p) => `${n} ${n === 1 ? s : p}`;
@@ -97,16 +98,18 @@ function nutriArea(defs, logs, comidas, tomas, periodo, anterior) {
   return out;
 }
 
-// datos: { sesiones, sets, ejercicios, comidas, tomas, medidas } — cada uno puede ser null si no se pudo leer.
+// datos: { sesiones, sets, ejercicios, comidas, tomas, medidas, sueno, sociales } — cada uno puede ser null si no se pudo leer.
+// (`sesiones` son los entrenamientos de Gym; `sueno` = { sesiones, excepciones, ajustes } y `sociales` = { acciones } son de Vida, hito 4-3.)
 export function calcularAreas({ series, logs, datos = {}, periodo, anterior }) {
   const defs = [...series.values()].flat();
-  const { sesiones = null, sets = null, ejercicios = null, comidas = null, tomas = null, medidas = null } = datos;
+  const { sesiones = null, sets = null, ejercicios = null, comidas = null, tomas = null, medidas = null, sueno = null, sociales = null } = datos;
   const gymOk = sesiones != null && sets != null;
   return {
     gym: gymOk ? { actual: agregadoGym(sesiones, sets, periodo), anterior: agregadoGym(sesiones, sets, anterior), progresion: progresionGym(sesiones, sets, ejercicios, periodo) } : null,
     pasos: pasosArea(defs, logs, periodo, anterior),
     cuerpo: cuerpoArea(medidas, periodo.hasta),
     nutri: nutriArea(defs, logs, comidas, tomas, periodo, anterior),
+    vida: vidaArea({ sueno, sociales }, periodo, anterior),
     periodo,
     faltantes: [
       ...(!gymOk ? ['entrenamientos de Gym'] : []), ...(comidas == null ? ['comidas de Nutri'] : []),
@@ -127,6 +130,7 @@ export function hayDatosArea(areas, modulo) {
   if (!areas) return false;
   if (modulo === 'gym') return !!(areas.gym && (areas.gym.actual.sesiones || areas.gym.anterior.sesiones)) || !!areas.pasos?.actual.conDato || !!areas.cuerpo?.peso;
   if (modulo === 'nutri') return !!(areas.nutri?.macros?.some((x) => x.actual.conDato) || areas.nutri?.agua?.actual.conDato);
+  if (modulo === 'vida') return hayDatosVida(areas.vida);
   return false;
 }
 
@@ -151,6 +155,7 @@ export function fragmentosCortos(areas, modulo) {
     }
     if (n?.agua?.actual.promedio != null) f.push(`agua ${formatoMl(n.agua.actual.promedio)}/día`);
   }
+  if (modulo === 'vida') f.push(...fragmentosVida(areas.vida));
   return f;
 }
 
@@ -232,6 +237,7 @@ export function lineasArea(areas, modulo, { incluirCuerpo = true } = {}) {
   if (!areas) return [];
   if (modulo === 'gym') return [...lineasGym(areas), ...(incluirCuerpo ? lineasCuerpo(areas) : []), ...faltantesTexto(areas, ['Gym', 'peso'])];
   if (modulo === 'nutri') return [...lineasNutri(areas), ...(incluirCuerpo ? lineasCuerpo(areas) : []), ...faltantesTexto(areas, ['Nutri', ...(incluirCuerpo ? ['peso'] : [])])];
+  if (modulo === 'vida') return lineasVida(areas.vida);
   return [];
 }
 
@@ -258,13 +264,14 @@ export function lineasComparacion(areas) {
   }
   const t = areas.cuerpo?.peso;
   if (t?.promedio7) L.push(`- Peso (promedio 7 días): ${formatoNumero(t.promedio7.valor)} kg${t.promedio7Previo ? ` vs ${formatoNumero(t.promedio7Previo.valor)} kg` : ' (sin base de comparación)'}`);
+  L.push(...comparacionVida(areas.vida));
   return L;
 }
 
 // Para el registro diario: lo cargado ESE día en Gym y Nutri. Sin dato ese día, no se dice nada.
 export function lineasDia({ fecha, datos = {} }) {
   const L = [];
-  const { sesiones, sets, comidas, tomas, medidas } = datos;
+  const { sesiones, sets, comidas, tomas, medidas, sueno, sociales } = datos;
   for (const s of (sesiones ?? []).filter((x) => x.performed_on === fecha)) {
     const t = totales((sets ?? []).filter((x) => x.session_id === s.id));
     L.push(`- Gym: entrenó${s.routine_name ? ' ' + recortar(s.routine_name, 40) : ''} · ${pl(t.series, 'serie', 'series')} · volumen ${miles(t.volumen)} kg`);
@@ -284,6 +291,7 @@ export function lineasDia({ fecha, datos = {} }) {
   if (m && (m.weight_kg != null || m.waist_cm != null)) {
     L.push(`- Cuerpo: ${[m.weight_kg != null ? `peso ${formatoNumero(m.weight_kg)} kg` : null, m.waist_cm != null ? `cintura ${formatoNumero(m.waist_cm)} cm` : null].filter(Boolean).join(' · ')}`);
   }
+  L.push(...lineasDiaVida({ fecha, sueno, sociales }));
   return L;
 }
 

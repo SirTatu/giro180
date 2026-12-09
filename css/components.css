@@ -107,3 +107,6 @@ details summary { cursor: pointer; color: var(--muted); }
 /* Vida → Sueño (hito 4-1a) */
 .form input[type="datetime-local"] { width: 100%; }
 .metricas.compactas .metrica b { font-size: 1.05rem; }
+
+/* Alerta de sueño (hito 4-3) */
+.badge.alerta { background: rgba(245,165,36,.18); color: var(--warn); }

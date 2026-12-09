@@ -100,7 +100,7 @@ test('los scripts de prueba mantienen el marcador del UID y cubren cada tabla nu
 
 // Cada migración nueva (005 en adelante) debe traer su script de prueba de seguridad (006, 008, ...): cubre cada tabla
 // creada, tiene el marcador del UID (nunca el UID real) y sus mensajes FALLO van de 1 a N sin saltos ni repetidos.
-for (const [nueva, prueba] of [['005_agua.sql', '006_test_rls_agua.sql'], ['007_alimentos.sql', '008_test_rls_alimentos.sql'], ['009_excedido.sql', '010_test_rls_excedido.sql'], ['011_sueno.sql', '012_test_rls_sueno.sql'], ['013_sueno_detalle.sql', '014_test_rls_sueno_detalle.sql'], ['015_sociales.sql', '016_test_rls_sociales.sql'], ['017_personas_grupos.sql', '018_test_rls_personas_grupos.sql']]) {
+for (const [nueva, prueba] of [['005_agua.sql', '006_test_rls_agua.sql'], ['007_alimentos.sql', '008_test_rls_alimentos.sql'], ['009_excedido.sql', '010_test_rls_excedido.sql'], ['011_sueno.sql', '012_test_rls_sueno.sql'], ['013_sueno_detalle.sql', '014_test_rls_sueno_detalle.sql'], ['015_sociales.sql', '016_test_rls_sociales.sql'], ['017_personas_grupos.sql', '018_test_rls_personas_grupos.sql'], ['019_sueno_excepciones.sql', '020_test_rls_sueno_excepciones.sql']]) {
   test(`${nueva}: su prueba ${prueba} cubre cada tabla, usa el marcador del UID y FALLO 1..N`, () => {
     assert.ok(crudo[nueva] && crudo[prueba], 'faltan archivos');
     assert.match(crudo[prueba], /yo uuid := 'PEGAR-AQUI-TU-USER-UID'::uuid;/);
@@ -211,4 +211,21 @@ test('018: prueba la función, las restricciones y la RLS de cada tabla nueva', 
   }
   assert.match(sql, /set local role anon;[\s\S]*guardar_accion_social/);        // el anónimo no puede ejecutar la función
   assert.match(sql, /un ajeno pudo corregir una acción mía con la función/);
+});
+
+test('019: solo crea la tabla de noches justificadas (una por día y usuario, motivo opcional de 1 a 120)', () => {
+  const sql = crudo['019_sueno_excepciones.sql'].replace(/--.*$/gm, '');
+  assert.ok(!/\bdrop\s+(table|column)\b/i.test(sql), 'no debe borrar tablas ni columnas');
+  assert.ok(!/\b(delete\s+from|truncate|update\s+public|alter table public\.(?!%I))/i.test(sql), 'no debe borrar ni modificar filas ni otras tablas');
+  assert.deepEqual([...sql.matchAll(/create table(?: if not exists)? public\.(\w+)/gi)].map((m) => m[1]), ['sleep_exceptions']);
+  assert.match(sql, /night_date date not null/);
+  assert.match(sql, /reason text check \(reason is null or length\(btrim\(reason\)\) between 1 and 120\)/);          // opcional: sin NOT NULL
+  assert.match(sql, /create unique index if not exists sleep_exceptions_dia_uq on public\.sleep_exceptions \(user_id, night_date\);/);
+});
+
+test('020: prueba la RLS, las restricciones y el acceso anónimo de la tabla nueva', () => {
+  const sql = crudo['020_test_rls_sueno_excepciones.sql'];
+  assert.match(sql, /select count\(\*\) into n from public\.sleep_exceptions where night_date between[^;]*;\s+if n <> 0 then raise exception 'FALLO \d+: un ajeno ve/);
+  assert.match(sql, /insert into public\.sleep_exceptions \(user_id, night_date\) values \(yo,/);
+  assert.match(sql, /set local role anon;[\s\S]*from public\.sleep_exceptions/);
 });

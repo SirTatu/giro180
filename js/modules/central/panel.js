@@ -9,6 +9,8 @@ import { MODULOS } from '../registry.js';
 import * as D from './datos.js';
 import * as GD from '../gym/datos.js';
 import * as ND from '../nutri/datos.js';
+import { notasPanelSueno } from '../../core/alerta_sueno.js';
+import { leerAlerta } from '../compartido/alerta_sueno.js';
 
 const pct = (n) => (n == null ? '—' : n + ' %');
 const metrica = (valor, etiqueta, clase = '') =>
@@ -24,14 +26,14 @@ export async function renderPanel(cont, ctx) {
   let defs, logsSemana, entrada, prioridades, compromisos;
   // Gym y Nutri son OPCIONALES: si una lectura falla, esa métrica queda en «—» y el resto del panel sigue.
   const val = (r) => (r.status === 'fulfilled' ? r.value : null);
-  const extrasP = Promise.allSettled([GD.listarSesiones(lunes), ND.comidasDelDia(f), ND.tomasDelDia(f)]);
+  const extrasP = Promise.allSettled([GD.listarSesiones(lunes), ND.comidasDelDia(f), ND.tomasDelDia(f), leerAlerta(f)]);
   try {
     [defs, logsSemana, entrada, prioridades, compromisos] = await Promise.all([
       D.listarHabitos(), D.logsEntre(lunes, f), D.leerEntrada(f), D.listarPrioridades(), D.proximosCompromisos(5)
     ]);
   } catch (e) { raiz.replaceChildren(); msg.textContent = 'No se pudo cargar el panel: ' + e.message; return; }
 
-  const [rSes, rCom, rTom] = await extrasP;
+  const [rSes, rCom, rTom, rAle] = await extrasP;
   const series = agruparPorSerie(defs);
   const semana = resumenGlobal(series, logsSemana, lunes, f);
   const dia = resumenGlobal(series, logsSemana.filter((l) => l.log_date === f), f, f).total;
@@ -67,6 +69,13 @@ export async function renderPanel(cont, ctx) {
     h('div', { class: 'metricas' }, ...gn.metricas.map((m) => metrica(m.valor, m.etiqueta, m.clase))),
     ...gn.notas.map((n) => h('p', { class: 'nota' }, n)));
 
+  // Sueño: la alerta de sueño insuficiente sostenido y cómo fue anoche. Es OPCIONAL: si no se pudo leer, la tarjeta no aparece y el resto sigue.
+  const sueno = val(rAle) ? notasPanelSueno({ ...val(rAle), hoy: f }) : null;
+  const tarjetaSueno = sueno && (sueno.alerta || sueno.notas.length)          // lista (no null suelto: replaceChildren escribiría «null»)
+    ? [h('div', { class: 'card pad' }, h('div', { class: 'fila-top' }, h('strong', {}, 'Sueño'), ...(sueno.alerta ? [h('span', { class: 'badge alerta' }, 'ALERTA')] : [])),
+        ...(sueno.alerta ? [h('p', { class: 'aviso' }, sueno.alerta)] : []), ...sueno.notas.map((n) => h('p', { class: 'nota' }, n)))]
+    : [];
+
   // Semana en curso
   const t = semana.total;
   const filasModulo = ORDEN_MODULOS.filter((m) => semana.porModulo.get(m)?.programados > 0).map((m) => {
@@ -97,6 +106,6 @@ export async function renderPanel(cont, ctx) {
     ...MODULOS.filter((m) => m.id !== 'central').map((m) =>
       h('a', { class: 'acceso', href: '#/' + m.id }, h('span', {}, m.icono), m.nombre)));
 
-  raiz.replaceChildren(cabecera, tarjetaPrio, tarjetaDia, tarjetaGN, tarjetaSemana, tarjetaComp,
+  raiz.replaceChildren(cabecera, tarjetaPrio, tarjetaDia, tarjetaGN, ...tarjetaSueno, tarjetaSemana, tarjetaComp,
     h('h2', { class: 'grupo-titulo' }, 'Accesos rápidos'), accesos);
 }

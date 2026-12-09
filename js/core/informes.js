@@ -195,7 +195,7 @@ export function registroDiarioMd({ fecha, filas, entrada, extras = [] }) {
   }
   const pend = filas.filter((f) => f.estado === ESTADO.NO_REGISTRADO).length;
   if (pend) L.push(`- _${pend} sin registrar: es dato faltante, no incumplimiento._`);
-  if (extras.length) { L.push('**Gym y Nutri (cargado ese día)**'); L.push(...extras); }
+  if (extras.length) { L.push('**Gym, Nutri y Vida (cargado ese día)**'); L.push(...extras); }
   const animo = entrada?.mood != null ? `${entrada.mood}/5` : 'sin registrar';
   const energia = entrada?.energy != null ? `${entrada.energy}/5` : 'sin registrar';
   L.push(`**Ánimo:** ${animo} · **Energía:** ${energia}`);
@@ -284,7 +284,7 @@ export function notaEspecialistaMd(esp, sem, series, logs, { prioridades = [], a
   const a = sem.animo.actual;
   L.push(`- Contexto general: ánimo ${fmtEscala(a.animo)}, energía ${fmtEscala(a.energia)} (${pl(a.dias, 'día', 'días')} con registro)`);
   if (prioridades.length) L.push(`- Prioridades vigentes: ${prioridades.map((p, i) => `${i + 1}) ${recortar(p, 60)}`).join(' · ')}`);
-  const conDatosReales = areas && esp.modulos.some((m) => m === 'gym' || m === 'nutri');
+  const conDatosReales = areas && esp.modulos.some((m) => m === 'gym' || m === 'nutri' || m === 'vida');
   L.push(conDatosReales
     ? '- Lo que no figura no fue registrado o no se pudo leer (no asumir incumplimiento). Promedios solo sobre días con dato.'
     : '- Los datos de esta área en la app por ahora son solo hábitos; lo que no figura no fue registrado (no asumir incumplimiento).');

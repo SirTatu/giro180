@@ -18,6 +18,7 @@ import * as D from './datos.js';
 import * as T from './toques.js';
 import { mostrarAvisoSueno, cerrarAvisoSueno, estadoPermiso } from './aviso_sueno.js';
 import { cajaError } from '../gym/ui.js';
+import { renderAlerta } from './alerta.js';
 
 const ahoraISO = () => new Date().toISOString();
 const masUnDia = (iso) => new Date(Date.parse(iso) + 86400000).toISOString();
@@ -32,6 +33,8 @@ export function renderSueno(cont, ctx, extra = {}) {         // extra.fecha = dÃ
   let fecha = extra?.fecha ?? hoy();
   let datos = null;                                       // { abierta, delDia }
   let ocupado = false;                                    // evita registros duplicados por doble toque
+  const contAlerta = h('div');                            // la alerta de sueÃ±o y las noches justificadas (hito 4-3), componente aparte
+  const alerta = renderAlerta(contAlerta, ctx, { fecha: extra?.fecha });
   let formulario = null;                                  // null = cerrado Â· { id, abierta, valores } = cargando o corrigiendo a mano
 
   const leer = async (f) => {
@@ -76,6 +79,7 @@ export function renderSueno(cont, ctx, extra = {}) {         // extra.fecha = dÃ
       fecha = destino; datos = d; msg.textContent = errorToque; ok.textContent = [deToque, mensajeOk].filter(Boolean).join(' ');
       if (!d.abierta) cerrarAvisoSueno();                 // no dejar un aviso viejo si el registro ya terminÃ³ (se cerrÃ³ con el botÃ³n, por ejemplo)
       pintar();
+      if (deToque) await alerta.refrescar();             // un toque del aviso pudo cerrar una noche: la alerta se vuelve a calcular
     } catch (err) {
       if (t !== token) return;
       raiz.replaceChildren(cajaError(err, () => cargar(f)));
@@ -94,6 +98,7 @@ export function renderSueno(cont, ctx, extra = {}) {         // extra.fecha = dÃ
     try {
       const r = await operacion();
       await cargar(typeof fechaDestino === 'function' ? fechaDestino(r) : (fechaDestino ?? fecha), typeof textoOk === 'function' ? textoOk(r) : textoOk);
+      await alerta.refrescar();                           // los registros cambiaron: la alerta de sueÃ±o se vuelve a calcular
       return true;
     } catch (e) { msg.textContent = traducirError(e); return false; } finally { ocupado = false; }
   }
@@ -273,6 +278,6 @@ export function renderSueno(cont, ctx, extra = {}) {         // extra.fecha = dÃ
     detener = null;
   };
 
-  cont.append(raiz);
-  return cargar();
+  cont.append(contAlerta, raiz);
+  return cargar().then(() => alerta.refrescar());
 }

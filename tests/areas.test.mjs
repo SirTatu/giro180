@@ -131,7 +131,9 @@ test('Nota para Gym y para Nutri con datos reales; las demás no cambian', () =>
   assert.match(nutri, /Peso: último 78,4 kg/);
   assert.match(nutri, /no fue registrado o no se pudo leer/);
   const vida = r('vida');
-  assert.match(vida, /por ahora son solo hábitos/);
+  assert.match(vida, /no fue registrado o no se pudo leer/);                       // desde el 4-3 Vida también tiene datos reales
+  assert.match(vida, /No se pudieron leer: sueño de Vida, acciones sociales de Vida/);   // aquí no se pasaron datos de Vida
+  assert.ok(!/por ahora son solo hábitos/.test(vida));
   assert.ok(!vida.includes('Entrenamientos'));
 });
 
@@ -159,7 +161,7 @@ test('Registro diario: solo lo cargado ese día', () => {
   assert.deepEqual(lineasDia({ fecha: '2026-11-08', datos }), []);                   // sin dato ese día: no se dice nada
   assert.deepEqual(lineasDia({ fecha: '2026-11-12', datos }), ['- Cuerpo: peso 78,4 kg · cintura 90,5 cm']);
   const t = armarInformes({ sem, series, logs, fecha: '2026-11-09', especialista: 'central', areas, datosAreas: datos }).diario;
-  assert.match(t, /\*\*Gym y Nutri \(cargado ese día\)\*\*/);
+  assert.match(t, /\*\*Gym, Nutri y Vida \(cargado ese día\)\*\*/);
 });
 
 test('Datos que no se pudieron leer: se dice, no se inventa 0', () => {
