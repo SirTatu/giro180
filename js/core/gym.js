@@ -41,6 +41,9 @@ export function traducirError(e) {
     if (/water_containers_nombre_uq/.test(m)) return 'Ya existe una botella con ese nombre.';
     if (/sleep_sessions_abierta_uq/.test(m)) return 'Ya hay un registro de sueño en curso.';
     if (/social_types_nombre_uq/.test(m)) return 'Ya existe un tipo con ese nombre.';
+    if (/study_subjects_nombre_uq/.test(m)) return 'Ya existe una materia con ese nombre.';
+    if (/study_topics_nombre_uq/.test(m)) return 'Ya existe un tema con ese nombre en esta materia.';
+    if (/study_subtopics_nombre_uq/.test(m)) return 'Ya existe un subtema con ese nombre en este tema.';
     if (/food_portions_nombre_uq/.test(m)) return 'Ese alimento ya tiene una porción con ese nombre.';
     if (/foods_nombre_uq/.test(m)) return 'Ya existe un alimento con ese nombre.';
     if (/foods_macros_suma_ck/.test(m)) return 'Carbohidratos, proteínas y grasas no pueden sumar más de 100 por cada 100 g (o ml).';

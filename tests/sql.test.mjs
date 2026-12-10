@@ -100,7 +100,7 @@ test('los scripts de prueba mantienen el marcador del UID y cubren cada tabla nu
 
 // Cada migración nueva (005 en adelante) debe traer su script de prueba de seguridad (006, 008, ...): cubre cada tabla
 // creada, tiene el marcador del UID (nunca el UID real) y sus mensajes FALLO van de 1 a N sin saltos ni repetidos.
-for (const [nueva, prueba] of [['005_agua.sql', '006_test_rls_agua.sql'], ['007_alimentos.sql', '008_test_rls_alimentos.sql'], ['009_excedido.sql', '010_test_rls_excedido.sql'], ['011_sueno.sql', '012_test_rls_sueno.sql'], ['013_sueno_detalle.sql', '014_test_rls_sueno_detalle.sql'], ['015_sociales.sql', '016_test_rls_sociales.sql'], ['017_personas_grupos.sql', '018_test_rls_personas_grupos.sql'], ['019_sueno_excepciones.sql', '020_test_rls_sueno_excepciones.sql']]) {
+for (const [nueva, prueba] of [['005_agua.sql', '006_test_rls_agua.sql'], ['007_alimentos.sql', '008_test_rls_alimentos.sql'], ['009_excedido.sql', '010_test_rls_excedido.sql'], ['011_sueno.sql', '012_test_rls_sueno.sql'], ['013_sueno_detalle.sql', '014_test_rls_sueno_detalle.sql'], ['015_sociales.sql', '016_test_rls_sociales.sql'], ['017_personas_grupos.sql', '018_test_rls_personas_grupos.sql'], ['019_sueno_excepciones.sql', '020_test_rls_sueno_excepciones.sql'], ['021_estudio_materias.sql', '022_test_rls_estudio_materias.sql']]) {
   test(`${nueva}: su prueba ${prueba} cubre cada tabla, usa el marcador del UID y FALLO 1..N`, () => {
     assert.ok(crudo[nueva] && crudo[prueba], 'faltan archivos');
     assert.match(crudo[prueba], /yo uuid := 'PEGAR-AQUI-TU-USER-UID'::uuid;/);
@@ -228,4 +228,38 @@ test('020: prueba la RLS, las restricciones y el acceso anónimo de la tabla nue
   assert.match(sql, /select count\(\*\) into n from public\.sleep_exceptions where night_date between[^;]*;\s+if n <> 0 then raise exception 'FALLO \d+: un ajeno ve/);
   assert.match(sql, /insert into public\.sleep_exceptions \(user_id, night_date\) values \(yo,/);
   assert.match(sql, /set local role anon;[\s\S]*from public\.sleep_exceptions/);
+});
+
+test('021: solo crea 3 tablas de Estudio con claves compuestas (mismo usuario), nombres únicos por padre, estado válido y la función atómica', () => {
+  const sql = crudo['021_estudio_materias.sql'].replace(/--.*$/gm, '');
+  assert.ok(!/\bdrop\s+(table|column)\b/i.test(sql), 'no debe borrar tablas ni columnas');
+  assert.ok(!/\b(delete\s+from|truncate|update\s+public)\b/i.test(sql), 'no debe borrar ni modificar filas');
+  assert.ok(!/alter table public\.(?!%I)/i.test(sql), 'no debe tocar otras tablas');
+  assert.deepEqual([...sql.matchAll(/create table(?: if not exists)? public\.(\w+)/gi)].map((m) => m[1]), ['study_subjects', 'study_topics', 'study_subtopics']);
+  assert.match(sql, /create unique index if not exists study_subjects_nombre_uq on public\.study_subjects \(user_id, lower\(btrim\(name\)\)\);/);
+  assert.match(sql, /create unique index if not exists study_topics_nombre_uq on public\.study_topics \(subject_id, lower\(btrim\(name\)\)\);/);
+  assert.match(sql, /create unique index if not exists study_subtopics_nombre_uq on public\.study_subtopics \(topic_id, lower\(btrim\(name\)\)\);/);
+  for (const t of ['study_subjects', 'study_topics', 'study_subtopics']) assert.match(sql, new RegExp(`create unique index if not exists ${t}_id_user_uq on public\\.${t} \\(id, user_id\\);`));
+  assert.equal([...sql.matchAll(/length\(btrim\(name\)\) between 1 and 120\b/g)].length, 3);
+  assert.match(sql, /status text not null default 'pending' check \(status in \('pending', 'studying', 'done'\)\)/);
+  assert.match(sql, /study_topics_materia_fk foreign key \(subject_id, user_id\) references public\.study_subjects \(id, user_id\) on delete restrict/);
+  assert.match(sql, /study_subtopics_tema_fk foreign key \(topic_id, user_id\) references public\.study_topics \(id, user_id\) on delete restrict/);
+  assert.ok(!/study_subtopics[^;]*status/i.test(sql.match(/create table[^;]*study_subtopics[\s\S]*?\n\);/i)[0]), 'los subtemas no tienen estado');
+  assert.match(sql, /function public\.guardar_temario\([\s\S]*?security invoker\s+set search_path = ''/);
+  for (const m of ['demasiados temas', 'demasiados subtemas', 'tema sin nombre', 'La materia no existe o está archivada']) assert.match(sql, new RegExp(m));
+  assert.match(sql, /jsonb_array_length\(p_temario\) > 300\b/);
+  assert.match(sql, /jsonb_array_length\(v_subs\) > 100\b/);
+  assert.match(sql, /if found and v_arch then[\s\S]*?continue;/);          // un tema archivado se omite con sus subtemas
+});
+
+test('022: prueba la función, las restricciones y la RLS de cada tabla nueva', () => {
+  const sql = crudo['022_test_rls_estudio_materias.sql'];
+  for (const t of ['study_subjects', 'study_topics', 'study_subtopics']) {
+    assert.match(sql, new RegExp(`select count\\(\\*\\) into n from public\\.${t} where name like[^;]*;\\s+if n <> 0 then raise exception 'FALLO \\d+: un ajeno ve`), `${t}: un ajeno no debe ver nada`);
+    assert.match(sql, new RegExp(`begin select count\\(\\*\\) into n from public\\.${t};\\s+exception when insufficient_privilege`), `${t}: el anónimo no debe leer`);
+    assert.match(sql, new RegExp(`insert into public\\.${t} \\(user_id,[^;]*values \\(yo,`), `${t}: un ajeno no debe escribir en mi cuenta`);
+  }
+  assert.match(sql, /set local role anon;[\s\S]*guardar_temario/);
+  assert.match(sql, /un ajeno pudo cargar un temario en una materia mía/);
+  assert.match(sql, /un subtema colgando de otro subtema/);
 });
