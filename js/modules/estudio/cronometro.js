@@ -18,8 +18,25 @@ import * as D from './datos_sesiones.js';
 import * as T from '../vida/toques.js';
 import { cajaError } from '../gym/ui.js';
 import { mostrarAvisoEstudio, cerrarAvisoEstudio } from './aviso_estudio.js';
+import {
+  MODOS_FASE, MODOS_FIN, avisoFaseManual, estadoPomodoro, formularioConfig, mensajePaso, planDeConfig, planDeSesion, textoConfig, textoFase,
+  transicionesPendientes, validarConfigPomodoro
+} from '../../core/pomodoro.js';
 
 const ahoraISO = () => new Date().toISOString();
+
+// Sonido corto y vibración al cumplirse una fase (solo con la app abierta; el navegador puede bloquearlo hasta que toques algo). Nunca lanza.
+function sonar() {
+  try {
+    const Ctx = globalThis.AudioContext ?? globalThis.webkitAudioContext;
+    if (Ctx) {
+      const ac = new Ctx(), o = ac.createOscillator(), g = ac.createGain();
+      o.connect(g); g.connect(ac.destination); o.frequency.value = 880; g.gain.value = 0.15;
+      o.start(); o.stop(ac.currentTime + 0.4);
+    }
+    globalThis.navigator?.vibrate?.([200, 100, 200]);
+  } catch (e) { /* sin sonido: igual queda el mensaje en pantalla */ }
+}
 let detener = null;                                       // quita los oyentes y el reloj de la pantalla anterior
 export const detenerCronometro = () => detener?.();
 
@@ -34,7 +51,10 @@ export function renderCronometro(cont, ctx, extra = {}) {
   let ocupado = false;                                    // evita registros duplicados por doble toque
   let formulario = null;                                  // null = cerrado · { modo: 'manual' | 'corregir', id, valores }
   let reloj = null;                                       // el intervalo que mueve el cronómetro (uno solo)
-  const borrador = { materiaId: '', temaId: '', subtemaId: '', sesion: null, finVencida: '' };   // lo elegido sobrevive a un redibujado
+  let verConfig = false;                                  // la tarjeta de configuración del pomodoro está abierta
+  let ultimoAuto = 0;                                     // última vez que se intentó un cambio automático de fase (para no insistir cada segundo)
+  let avisadaManual = '';                                 // fase manual ya avisada con sonido (una sola vez)
+  const borrador = { materiaId: '', temaId: '', subtemaId: '', sesion: null, finVencida: '', pomodoro: false, config: null };   // lo elegido sobrevive a un redibujado
   let refs = null;                                        // textos del cronómetro que se actualizan cada segundo
 
   const catalogo = () => ({ materias: datos.materias, temas: datos.temas, subtemas: datos.subtemas });
@@ -43,9 +63,9 @@ export function renderCronometro(cont, ctx, extra = {}) {
   // ---------- lectura ----------
   async function leer(f) {
     const { desde, hasta } = limitesDelDia(f);
-    const [materias, temas, subtemas, abierta, delDia] = await Promise.all([E.listarMaterias(), E.listarTemas(), E.listarSubtemas(), D.sesionEnCurso(), D.sesionesQueTerminaronEntre(desde, hasta)]);
+    const [materias, temas, subtemas, abierta, delDia, fila] = await Promise.all([E.listarMaterias(), E.listarTemas(), E.listarSubtemas(), D.sesionEnCurso(), D.sesionesQueTerminaronEntre(desde, hasta), D.leerConfigPomodoro()]);
     const tramos = await D.tramosDe([...(abierta ? [abierta.id] : []), ...delDia.map((s) => s.id)]);
-    return { abierta, tramosAbierta: abierta ? tramos.filter((t) => t.session_id === abierta.id) : [], delDia, tramos, materias, temas, subtemas };
+    return { abierta, tramosAbierta: abierta ? tramos.filter((t) => t.session_id === abierta.id) : [], delDia, tramos, materias, temas, subtemas, config: planDeConfig(fila) };
   }
 
   // Toques que sw.js guardó sobre el aviso de estudio: cada uno TERMINA la sesión en curso con la hora EXACTA del toque. Si guardar falla
@@ -65,16 +85,41 @@ export function renderCronometro(cont, ctx, extra = {}) {
     return { mensaje: cerrado ? cerrado.mensaje : [...new Set(decisiones.map((x) => x.mensaje))].join(' '), destino: cerrado ? fechaDeInstante(cerrado.ended_at) : null };
   }
 
+  // Pomodoro automático: si la sesión en curso ya tendría que haber cambiado de fase, se registran los cambios a la hora EXACTA del plan (una a una).
+  // Si algo falla (sin conexión) se corta ahí y se vuelve a intentar más tarde; lo ya guardado queda bien (cada paso es atómico).
+  async function aplicarTransiciones(d) {
+    const plan = planDeSesion(d.abierta);
+    if (!plan || plan.phase_mode !== 'auto') return null;
+    const pasos = transicionesPendientes(plan, d.abierta, d.tramosAbierta, ahoraISO());
+    const hechos = []; let error = '';
+    for (const p of pasos) {
+      try {
+        if (p.accion === 'terminar') await D.terminar(d.abierta.id, p.at);
+        else await D.cambiarTramo(d.abierta.id, { kind: p.accion === 'descanso' ? 'break' : 'study', topic_id: p.topic_id ?? null, subtopic_id: p.subtopic_id ?? null, at: p.at });
+        hechos.push(p);
+      } catch (e) { error = `No pude registrar el cambio de fase automático (${traducirError(e)}). Se reintenta solo.`; break; }
+    }
+    return hechos.length || error ? { hechos, error, mensaje: hechos.map(mensajePaso).join(' ') } : null;
+  }
+
   async function cargarUno(f, mensajeOk) {
     const t = ++token;
     try {
-      let d = await leer(f), destino = f, deToque = '', errorToque = '';
+      let d = await leer(f), destino = f, deToque = '', errorToque = '', deFase = '', errorFase = '';
       try {
         const r = await procesarToques(d);
         if (r) { deToque = r.mensaje; if (r.destino) destino = r.destino; d = await leer(destino); }
       } catch (e) { errorToque = `El toque del aviso quedó pendiente porque no se pudo guardar (${traducirError(e)}). Se reintenta al volver a abrir esta pantalla.`; }
+      if (d.abierta) {
+        const r = await aplicarTransiciones(d);
+        if (r) {
+          errorFase = r.error; deFase = r.mensaje;
+          if (r.hechos.length) { const ult = r.hechos[r.hechos.length - 1]; if (ult.accion === 'terminar') destino = fechaDeInstante(ult.at); d = await leer(destino); sonar(); }
+        }
+      }
       if (t !== token) return;
-      fecha = destino; datos = d; msg.textContent = errorToque; ok.textContent = [deToque, mensajeOk].filter(Boolean).join(' ');
+      fecha = destino; datos = d; msg.textContent = [errorToque, errorFase].filter(Boolean).join(' '); ok.textContent = [deToque, deFase, mensajeOk].filter(Boolean).join(' ');
+      if (deFase && datos.abierta) actualizarAviso();
       if (!d.abierta) cerrarAvisoEstudio();               // no dejar un aviso viejo si la sesión ya terminó (se cerró con el botón, por ejemplo)
       pintar();
     } catch (err) {
@@ -134,17 +179,23 @@ export function renderCronometro(cont, ctx, extra = {}) {
     if (borrador.materiaId && !activas.some((m) => m.id === borrador.materiaId)) { borrador.materiaId = ''; borrador.temaId = ''; borrador.subtemaId = ''; }
     const materia = h('select', { 'aria-label': 'Materia', value: borrador.materiaId, onChange: () => { borrador.materiaId = materia.value; borrador.temaId = ''; borrador.subtemaId = ''; pintar(); } },
       ...opciones(activas, 'Elegí una materia'));
+    const casilla = h('input', { type: 'checkbox', 'aria-label': 'Modo pomodoro', checked: borrador.pomodoro, onChange: () => { borrador.pomodoro = casilla.checked; pintar(); } });
     return h('div', { class: 'card form' }, h('strong', {}, 'Empezar a estudiar'),
       h('p', { class: 'fila-meta' }, 'Se guarda la hora de tu dispositivo. El tema y el subtema son opcionales.'),
       h('label', {}, 'Materia', materia),
       ...(borrador.materiaId ? selectoresTema(borrador.materiaId, borrador) : []),
-      h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onClick: empezar }, 'Empezar')));
+      h('label', {}, casilla, ' Modo pomodoro'),
+      ...(borrador.pomodoro ? [h('p', { class: 'fila-meta' }, textoConfig(datos.config))] : []),
+      h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onClick: empezar }, 'Empezar'),
+        h('button', { class: 'link', type: 'button', onClick: abrirConfig }, 'Configurar pomodoro')));
   }
 
   async function empezar() {
     const dec = decidirInicio({ materiaId: borrador.materiaId, temaId: borrador.temaId, subtemaId: borrador.subtemaId, ahora: ahoraISO(), abierta: datos.abierta, ...catalogo() });
     if (dec.error) return avisar(dec.error);
-    const hecho = await cambiar(async () => { await D.iniciar(dec.datos); borrador.sesion = null; }, dec.mensaje);
+    const plan = borrador.pomodoro ? datos.config : null;
+    const hecho = await cambiar(async () => { if (plan) await D.iniciarPomodoro(dec.datos, plan); else await D.iniciar(dec.datos); borrador.sesion = null; },
+      plan ? `${dec.mensaje} Pomodoro: foco de ${plan.focus_min} min.` : dec.mensaje);
     if (hecho && datos?.abierta) ok.textContent += textoAvisoEstudio(await actualizarAviso());
   }
 
@@ -159,32 +210,65 @@ export function renderCronometro(cont, ctx, extra = {}) {
     refs.neto.textContent = formatoReloj(t.neto_seg);
     refs.bruto.textContent = formatoReloj(t.bruto_seg);
     const actual = tramoActual(datos.tramosAbierta);
-    if (actual) refs.tramo.textContent = `${textoEstado(actual)} · hace ${formatoReloj((Date.parse(ahora) - Date.parse(actual.started_at)) / 1000)}`;
+    const plan = planDeSesion(datos.abierta);
+    if (plan && actual) {
+      const est = estadoPomodoro(plan, datos.tramosAbierta, ahora);
+      refs.tramo.textContent = textoEstadoSesion(plan, est, actual);
+      if (est?.vencida && !est.enPausa) {
+        if (plan.phase_mode === 'auto') {
+          if (Date.parse(ahora) - ultimoAuto > 10000) { ultimoAuto = Date.parse(ahora); cargar(); }            // la fase se cumplió: se registra el cambio a la hora del plan
+        } else {
+          const aviso = avisoFaseManual(est, plan);
+          if (refs.aviso) refs.aviso.textContent = aviso ?? '';
+          const clave = `${actual.started_at}|${est.fase}`;
+          if (aviso && avisadaManual !== clave) { avisadaManual = clave; sonar(); }
+        }
+      }
+    } else if (actual) refs.tramo.textContent = `${textoEstado(actual)} · hace ${formatoReloj((Date.parse(ahora) - Date.parse(actual.started_at)) / 1000)}`;
+  }
+
+  // Línea de estado de una sesión de pomodoro: la fase con lo que falta y, si se está estudiando, el tema.
+  function textoEstadoSesion(plan, est, actual) {
+    return [textoFase(est, plan), actual.kind === 'study' ? textoEstado(actual) : ''].filter(Boolean).join(' · ');
   }
 
   function tarjetaEnCurso() {
     const a = datos.abierta, tramos = datos.tramosAbierta, actual = tramoActual(tramos);
     if (sesionVencida(a, ahoraISO())) return tarjetaVencida(a);
     if (!borrador.sesion) { const u = ultimoEstudio(tramos); borrador.sesion = { temaId: u?.topic_id ?? '', subtemaId: u?.subtopic_id ?? '' }; }
-    const neto = h('p', { class: 'reloj' }), bruto = h('span', {}), estado = h('p', { class: 'fila-meta' });
-    refs = { neto, bruto, tramo: estado };
+    const plan = planDeSesion(a);
+    const neto = h('p', { class: 'reloj' }), bruto = h('span', {}), estado = h('p', { class: 'fila-meta' }), aviso = h('p', { class: 'aviso', 'aria-live': 'polite' });
+    refs = { neto, bruto, tramo: estado, aviso };
     const t = tiemposSesion(a, tramos, ahoraISO());
     neto.textContent = formatoReloj(t?.neto_seg ?? 0); bruto.textContent = formatoReloj(t?.bruto_seg ?? 0);
-    estado.textContent = actual ? textoEstado(actual) : '';
+    const est = plan ? estadoPomodoro(plan, tramos, ahoraISO()) : null;
+    estado.textContent = plan && est ? textoEstadoSesion(plan, est, actual) : (actual ? textoEstado(actual) : '');
+    aviso.textContent = plan ? (avisoFaseManual(est, plan) ?? '') : '';
     const estudiando = actual?.kind === 'study';
     const accion = (nombre) => () => cambiarTramo(nombre);
+    const botones = plan
+      ? (estudiando
+        ? [h('button', { class: 'btn btn-sec', type: 'button', onClick: accion('pausa') }, 'Pausa'),
+          h('button', { class: 'btn btn-sec', type: 'button', onClick: accion('cambiar') }, 'Cambiar de tema'),
+          h('button', { class: est?.vencida ? 'btn' : 'btn btn-sec', type: 'button', onClick: accion('descanso') }, 'Pasar al descanso')]
+        : actual?.kind === 'break'
+          ? [h('button', { class: 'btn', type: 'button', onClick: accion('seguir') }, 'Saltar el descanso')]
+          : [h('button', { class: 'btn', type: 'button', onClick: accion('seguir') }, 'Seguir estudiando'),
+            h('button', { class: 'btn btn-sec', type: 'button', onClick: accion('descanso') }, 'Pasar al descanso')])
+      : (estudiando
+        ? [h('button', { class: 'btn btn-sec', type: 'button', onClick: accion('pausa') }, 'Pausa'),
+          h('button', { class: 'btn btn-sec', type: 'button', onClick: accion('descanso') }, 'Descanso'),
+          h('button', { class: 'btn btn-sec', type: 'button', onClick: accion('cambiar') }, 'Cambiar de tema')]
+        : [h('button', { class: 'btn', type: 'button', onClick: accion('seguir') }, 'Seguir estudiando'),
+          h('button', { class: 'btn btn-sec', type: 'button', onClick: accion(actual?.kind === 'pause' ? 'descanso' : 'pausa') }, actual?.kind === 'pause' ? 'Pasar a descanso' : 'Pasar a pausa')]);
     return h('div', { class: 'card form' }, h('strong', {}, `${a.subject_name} · desde las ${horaTexto(a.started_at)}`),
       h('div', { class: 'fila-meta' }, 'Tiempo neto (solo estudio)'), neto,
       h('div', { class: 'fila-meta' }, 'Tiempo bruto (con pausas y descansos): ', bruto),
-      estado,
+      ...(plan ? [h('div', { class: 'fila-meta' }, `Pomodoro: ${textoConfig(plan)}`)] : []),
+      estado, aviso,
       ...selectoresTema(a.subject_id, borrador.sesion, ' de la sesión'),
       h('div', { class: 'acciones' },
-        ...(estudiando
-          ? [h('button', { class: 'btn btn-sec', type: 'button', onClick: accion('pausa') }, 'Pausa'),
-            h('button', { class: 'btn btn-sec', type: 'button', onClick: accion('descanso') }, 'Descanso'),
-            h('button', { class: 'btn btn-sec', type: 'button', onClick: accion('cambiar') }, 'Cambiar de tema')]
-          : [h('button', { class: 'btn', type: 'button', onClick: accion('seguir') }, 'Seguir estudiando'),
-            h('button', { class: 'btn btn-sec', type: 'button', onClick: accion(actual?.kind === 'pause' ? 'descanso' : 'pausa') }, actual?.kind === 'pause' ? 'Pasar a descanso' : 'Pasar a pausa')]),
+        ...botones,
         h('button', { class: estudiando ? 'btn' : 'btn btn-sec', type: 'button', onClick: terminar }, 'Terminar sesión')),
       h('div', { class: 'acciones' }, h('button', { class: 'link', type: 'button', onClick: descartar }, 'Descartar esta sesión')));
   }
@@ -224,6 +308,30 @@ export function renderCronometro(cont, ctx, extra = {}) {
       h('label', {}, 'Hora de fin real', entrada),
       h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onClick: fin }, 'Terminar con esta hora'),
         h('button', { class: 'link', type: 'button', onClick: descartar }, 'Descartar esta sesión')));
+  }
+
+  // ---------- configuración del pomodoro ----------
+  function abrirConfig() { borrador.config = formularioConfig(datos.config); verConfig = true; msg.textContent = ''; ok.textContent = ''; pintar(); }
+  const cerrarConfig = () => { verConfig = false; msg.textContent = ''; pintar(); };
+
+  function tarjetaConfig() {
+    const v = borrador.config;
+    const num = (aria, clave) => { const e = h('input', { type: 'text', inputmode: 'numeric', value: v[clave], 'aria-label': aria, onInput: () => { v[clave] = e.value; } }); return h('label', {}, aria, e); };
+    const lista = (aria, clave, opciones) => {
+      const e = h('select', { 'aria-label': aria, value: v[clave], onChange: () => { v[clave] = e.value; } }, ...Object.entries(opciones).map(([valor, nombre]) => h('option', { value: valor }, nombre)));
+      return h('label', {}, aria, e);
+    };
+    const guardar = async () => {
+      const r = validarConfigPomodoro(v);
+      if (r.error) return avisar(r.error);
+      await cambiar(async () => { await D.guardarConfigPomodoro(r.datos); verConfig = false; }, 'Configuración del pomodoro guardada.');
+    };
+    return h('div', { class: 'card form' }, h('strong', {}, 'Configurar pomodoro'),
+      h('p', { class: 'fila-meta' }, 'Vale para las sesiones que empieces de ahora en más; las ya empezadas conservan su plan.'),
+      num('Foco (min)', 'focus'), num('Descanso corto (min)', 'short'), num('Descanso largo (min)', 'long'), num('Focos antes del descanso largo', 'cycles'),
+      lista('Cambio de fase', 'phase', MODOS_FASE), lista('Al terminar el descanso largo', 'end', MODOS_FIN),
+      h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onClick: guardar }, 'Guardar configuración'),
+        h('button', { class: 'btn btn-sec', type: 'button', onClick: cerrarConfig }, 'Cancelar')));
   }
 
   // ---------- cargar a mano y corregir ----------
@@ -304,7 +412,7 @@ export function renderCronometro(cont, ctx, extra = {}) {
     return h('div', { class: 'fila' },
       h('div', { class: 'fila-top' }, h('div', { class: 'fila-nombre' }, `${s.subject_name} · ${horaTexto(s.started_at)}–${horaTexto(s.ended_at)}`)),
       h('div', { class: 'fila-meta' }, `Neto ${textoDuracionSeg(tiempos.neto_seg)} · bruto ${textoDuracionSeg(tiempos.bruto_seg)}`
-        + (tiempos.pausa_seg ? ` · pausas ${textoDuracionSeg(tiempos.pausa_seg)}` : '') + (tiempos.descanso_seg ? ` · descansos ${textoDuracionSeg(tiempos.descanso_seg)}` : '')),
+        + (planDeSesion(s) ? ' · pomodoro' : '') + (tiempos.pausa_seg ? ` · pausas ${textoDuracionSeg(tiempos.pausa_seg)}` : '') + (tiempos.descanso_seg ? ` · descansos ${textoDuracionSeg(tiempos.descanso_seg)}` : '')),
       ...lineasTramos(tramos).map((l) => h('div', { class: 'fila-meta' }, l)),
       h('div', { class: 'acciones' },
         h('button', { class: 'link', type: 'button', onClick: () => abrirFormulario(s) }, 'Corregir'),
@@ -316,7 +424,7 @@ export function renderCronometro(cont, ctx, extra = {}) {
     pararReloj();
     const r = resumenDiaEstudio(datos.delDia, tramosDeSesion, fecha);
     const enCurso = datos.abierta ? tarjetaEnCurso() : tarjetaEmpezar();
-    raiz.replaceChildren(enCurso, msg, ok,
+    raiz.replaceChildren(enCurso, msg, ok, ...(verConfig && borrador.config ? [tarjetaConfig()] : []),
       formulario ? tarjetaFormulario() : h('div', { class: 'acciones' }, h('button', { class: 'btn btn-sec', type: 'button', onClick: () => abrirFormulario() }, 'Cargar a mano')),
       tarjetaDia(r),
       h('h2', { class: 'grupo-titulo' }, 'Sesiones del día'),

@@ -53,3 +53,16 @@ export const guardarManual = (d) => supabase.rpc('guardar_sesion_estudio', {
 export const corregir = (id, d) => supabase.rpc('corregir_sesion_estudio', { p_session_id: id, p_started_at: d.started_at, p_ended_at: d.ended_at }).then(ok);
 
 export const borrarSesion = (id) => supabase.from('study_sessions').delete().eq('id', id).then(ok);
+
+// ---------- pomodoro (migración 025) ----------
+// La configuración (una fila por usuario) o null si todavía no la guardaste (la app usa 25 / 5 / 15 / 4, automático y terminar).
+export const leerConfigPomodoro = () =>
+  supabase.from('study_pomodoro_settings').select('*').limit(1).then(ok).then((filas) => filas[0] ?? null);
+
+export const guardarConfigPomodoro = (c) => supabase.rpc('guardar_config_pomodoro', {
+  p_focus_min: c.focus_min, p_short_min: c.short_min, p_long_min: c.long_min, p_cycles: c.cycles, p_phase_mode: c.phase_mode, p_end_mode: c.end_mode
+}).then(ok);
+
+// Empieza una sesión de pomodoro: igual que iniciar, y el plan queda guardado en la sesión (una foto de la configuración de ese momento).
+export const iniciarPomodoro = ({ subject_id, topic_id, subtopic_id, at }, plan) =>
+  supabase.rpc('iniciar_pomodoro', { p_subject_id: subject_id, p_topic_id: topic_id, p_subtopic_id: subtopic_id, p_at: at, p_plan: plan }).then(ok);

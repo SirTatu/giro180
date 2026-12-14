@@ -100,7 +100,7 @@ test('los scripts de prueba mantienen el marcador del UID y cubren cada tabla nu
 
 // Cada migración nueva (005 en adelante) debe traer su script de prueba de seguridad (006, 008, ...): cubre cada tabla
 // creada, tiene el marcador del UID (nunca el UID real) y sus mensajes FALLO van de 1 a N sin saltos ni repetidos.
-for (const [nueva, prueba] of [['005_agua.sql', '006_test_rls_agua.sql'], ['007_alimentos.sql', '008_test_rls_alimentos.sql'], ['009_excedido.sql', '010_test_rls_excedido.sql'], ['011_sueno.sql', '012_test_rls_sueno.sql'], ['013_sueno_detalle.sql', '014_test_rls_sueno_detalle.sql'], ['015_sociales.sql', '016_test_rls_sociales.sql'], ['017_personas_grupos.sql', '018_test_rls_personas_grupos.sql'], ['019_sueno_excepciones.sql', '020_test_rls_sueno_excepciones.sql'], ['021_estudio_materias.sql', '022_test_rls_estudio_materias.sql'], ['023_estudio_sesiones.sql', '024_test_rls_estudio_sesiones.sql']]) {
+for (const [nueva, prueba] of [['005_agua.sql', '006_test_rls_agua.sql'], ['007_alimentos.sql', '008_test_rls_alimentos.sql'], ['009_excedido.sql', '010_test_rls_excedido.sql'], ['011_sueno.sql', '012_test_rls_sueno.sql'], ['013_sueno_detalle.sql', '014_test_rls_sueno_detalle.sql'], ['015_sociales.sql', '016_test_rls_sociales.sql'], ['017_personas_grupos.sql', '018_test_rls_personas_grupos.sql'], ['019_sueno_excepciones.sql', '020_test_rls_sueno_excepciones.sql'], ['021_estudio_materias.sql', '022_test_rls_estudio_materias.sql'], ['023_estudio_sesiones.sql', '024_test_rls_estudio_sesiones.sql'], ['025_estudio_pomodoro.sql', '026_test_rls_estudio_pomodoro.sql']]) {
   test(`${nueva}: su prueba ${prueba} cubre cada tabla, usa el marcador del UID y FALLO 1..N`, () => {
     assert.ok(crudo[nueva] && crudo[prueba], 'faltan archivos');
     assert.match(crudo[prueba], /yo uuid := 'PEGAR-AQUI-TU-USER-UID'::uuid;/);
@@ -301,4 +301,41 @@ test('024: prueba tablas, funciones, un ajeno y el acceso anónimo', () => {
   }
   assert.match(sql, /tenés una sesión de estudio en curso/);
   assert.match(sql, /set local role anon;/);
+});
+
+test('025: 1 tabla de configuración con rangos, una fila por usuario, un plan en la sesión y 2 funciones seguras', () => {
+  const sql = crudo['025_estudio_pomodoro.sql'].replace(/--.*$/gm, '');
+  assert.ok(!/\bdrop\s+(table|column)\b/i.test(sql), 'no debe borrar tablas ni columnas');
+  assert.ok(!/\b(delete\s+from|truncate)\b/i.test(sql), 'no debe borrar filas');
+  assert.deepEqual([...sql.matchAll(/create table(?: if not exists)? public\.(\w+)/gi)].map((m) => m[1]), ['study_pomodoro_settings']);
+  assert.match(sql, /focus_min integer not null default 25 check \(focus_min between 1 and 180\)/);
+  assert.match(sql, /short_min integer not null default 5 check \(short_min between 1 and 60\)/);
+  assert.match(sql, /long_min integer not null default 15 check \(long_min between 1 and 120\)/);
+  assert.match(sql, /cycles integer not null default 4 check \(cycles between 1 and 12\)/);
+  assert.match(sql, /phase_mode text not null default 'auto' check \(phase_mode in \('auto', 'manual'\)\)/);
+  assert.match(sql, /end_mode text not null default 'stop' check \(end_mode in \('stop', 'loop'\)\)/);
+  assert.match(sql, /create unique index if not exists study_pomodoro_settings_user_uq on public\.study_pomodoro_settings \(user_id\);/);
+  assert.match(sql, /alter table public\.study_sessions add column if not exists pomodoro jsonb;/);
+  assert.match(sql, /study_sessions_pomodoro_ck check \(pomodoro is null or jsonb_typeof\(pomodoro\) = 'object'\)/);
+  assert.deepEqual([...sql.matchAll(/create or replace function public\.(\w+)\(/g)].map((m) => m[1]), ['guardar_config_pomodoro', 'iniciar_pomodoro']);
+  assert.equal([...sql.matchAll(/security invoker\s+set search_path = ''/g)].length, 2);
+  assert.equal([...sql.matchAll(/revoke all on function public\.\w+\([^)]*\) from public, anon, authenticated;/g)].length, 2);
+  assert.equal([...sql.matchAll(/grant execute on function public\.\w+\([^)]*\) to authenticated;/g)].length, 2);
+  assert.match(sql, /on conflict \(user_id\) do update/);
+  assert.match(sql, /v_id := public\.iniciar_estudio\(p_subject_id, p_topic_id, p_subtopic_id, p_at\);/, 'reusa las reglas de iniciar_estudio');
+  assert.ok(!/\bcreate or replace function public\.iniciar_estudio\b/.test(sql), 'no toca iniciar_estudio (evita sobrecargas ambiguas)');
+});
+
+test('026: prueba la tabla, las funciones, un ajeno y el acceso anónimo, y restaura tu configuración real', () => {
+  const sql = crudo['026_test_rls_estudio_pomodoro.sql'];
+  for (const f of ['guardar_config_pomodoro', 'iniciar_pomodoro']) {
+    assert.match(sql, new RegExp(`perform public\\.${f}\\(`), `${f}: se prueba`);
+    assert.match(sql, new RegExp(`el acceso anónimo pudo ejecutar ${f}`), `${f}: el anónimo no debe poder ejecutarla`);
+  }
+  assert.match(sql, /un ajeno ve mi configuración/);
+  assert.match(sql, /insert into public\.study_pomodoro_settings \(user_id\) values \(yo\)/);
+  assert.match(sql, /el acceso anónimo pudo leer la configuración/);
+  assert.match(sql, /tenés una sesión de estudio en curso/);
+  assert.match(sql, /v_tenia := found;/);
+  assert.match(sql, /if v_tenia then[\s\S]*insert into public\.study_pomodoro_settings/, 'restaura la configuración real al final');
 });
