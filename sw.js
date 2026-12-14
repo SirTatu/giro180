@@ -1,6 +1,6 @@
 // Service Worker de Giro 180
 // Al cambiar archivos de la app, subí el número de VERSION para forzar la actualización.
-const VERSION = 'giro180-v0.31.0';
+const VERSION = 'giro180-v0.32.0';
 const ARCHIVOS = [
   './',
   'index.html',
@@ -21,6 +21,7 @@ const ARCHIVOS = [
   'js/core/fechas.js',
   'js/core/estados.js',
   'js/core/estudio.js',
+  'js/core/cronometro.js',
   'js/core/informes.js',
   'js/core/exportar.js',
   'js/core/dom.js',
@@ -67,6 +68,9 @@ const ARCHIVOS = [
   'js/modules/estudio/index.js',
   'js/modules/estudio/datos.js',
   'js/modules/estudio/materias.js',
+  'js/modules/estudio/cronometro.js',
+  'js/modules/estudio/datos_sesiones.js',
+  'js/modules/estudio/aviso_estudio.js',
   'js/modules/vida/datos.js',
   'js/modules/vida/sueno.js',
   'js/modules/vida/historial.js',

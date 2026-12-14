@@ -1,7 +1,7 @@
 -- =====================================================================
 -- Giro 180 — 021_estudio_materias.sql  (Etapa 4, hito 4-4: Estudio — materias, temas y subtemas)
 -- Ejecutar UNA vez en Supabase → SQL Editor → New query → Run.
--- Es seguro volver a ejecutarla (usa "if not exists" y recrea políticas, triggers, restricciones y la función de este archivo).
+-- Es seguro volver a ejecutarla (usa "if not exists" y recrea políticas, triggers y la función de este archivo).
 -- ANTES: hacé una exportación de respaldo desde Ajustes → Exportar tus datos.
 -- DESPUÉS: ejecutá 022_test_rls_estudio_materias.sql (prueba de seguridad y de reglas).
 -- RESULTADO esperado: "Success. No rows returned".

@@ -41,6 +41,7 @@ export function traducirError(e) {
     if (/water_containers_nombre_uq/.test(m)) return 'Ya existe una botella con ese nombre.';
     if (/sleep_sessions_abierta_uq/.test(m)) return 'Ya hay un registro de sueño en curso.';
     if (/social_types_nombre_uq/.test(m)) return 'Ya existe un tipo con ese nombre.';
+    if (/study_sessions_abierta_uq/.test(m)) return 'Ya hay una sesión de estudio en curso.';
     if (/study_subjects_nombre_uq/.test(m)) return 'Ya existe una materia con ese nombre.';
     if (/study_topics_nombre_uq/.test(m)) return 'Ya existe un tema con ese nombre en esta materia.';
     if (/study_subtopics_nombre_uq/.test(m)) return 'Ya existe un subtema con ese nombre en este tema.';
@@ -50,6 +51,7 @@ export function traducirError(e) {
     return 'Ya existe un registro con esos datos.';
   }
   if ((e?.code === '23514' || /violates check constraint/i.test(m)) && /sleep_sessions_fin_ck/.test(m)) return 'La hora de fin tiene que ser posterior al inicio y el registro no puede pasar de 24 horas.';
+  if ((e?.code === '23514' || /violates check constraint/i.test(m)) && /study_sessions_fin_ck/.test(m)) return 'La hora de fin tiene que ser posterior al inicio y la sesión no puede pasar de 12 horas.';
   if (e?.code === '23503' || /foreign key/i.test(m)) return 'No se puede por estar en uso. Archivalo en lugar de borrarlo.';
   return m || 'Error desconocido.';
 }

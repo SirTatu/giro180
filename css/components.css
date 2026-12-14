@@ -43,6 +43,7 @@ textarea { resize: vertical; }
 .fila-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .fila-nombre { font-weight: 600; }
 .fila-meta { color: var(--muted); font-size: .85rem; margin: 0; }
+.reloj { font-size: 2rem; font-weight: 700; font-variant-numeric: tabular-nums; margin: 0; }
 .acciones { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .acciones input { width: 120px; }
 

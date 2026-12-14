@@ -44,7 +44,10 @@ export const TABLAS_EXPORT = [
   // Etapa 4, hito 4-4 (migración 021)
   { tabla: 'study_subjects', orden: 'id', etiqueta: 'Estudio: materias' },
   { tabla: 'study_topics', orden: 'id', etiqueta: 'Estudio: temas' },
-  { tabla: 'study_subtopics', orden: 'id', etiqueta: 'Estudio: subtemas' }
+  { tabla: 'study_subtopics', orden: 'id', etiqueta: 'Estudio: subtemas' },
+  // Etapa 4, hito 4-5 (migración 023)
+  { tabla: 'study_sessions', orden: 'id', etiqueta: 'Estudio: sesiones' },
+  { tabla: 'study_segments', orden: 'id', etiqueta: 'Estudio: tramos de las sesiones' }
 ];
 
 // Formato del CSV pensado para Excel en español de Argentina (separador de listas «;» y coma decimal).

@@ -1,6 +1,6 @@
 // Vida → Avisos: lectura de los toques que guardó el service worker (IndexedDB «giro180-avisos»). Lanza error si algo falla.
 // La base y su almacén los crea quien abra primero (sw.js o esta pantalla) con la misma definición (DB_AVISOS).
-import { DB_AVISOS, TAG_SUENO } from '../../core/avisos.js';
+import { DB_AVISOS, TAG_ESTUDIO, TAG_SUENO } from '../../core/avisos.js';
 
 function abrir() {
   return new Promise((resolver, rechazar) => {
@@ -43,10 +43,10 @@ async function borrarPorId(ids) {
 
 export const borrarToque = (id) => borrarPorId([id]);
 
-// Vacía la lista de la pestaña Avisos, pero NO los toques del aviso del sueño que todavía esperan registrarse (perderías la hora).
+// Vacía la lista de la pestaña Avisos, pero NO los toques de los avisos del sueño ni de estudio que todavía esperan registrarse (perderías la hora).
 export async function borrarToques() {
   const todos = await leerToques();
-  await borrarPorId(todos.filter((t) => t.tag !== TAG_SUENO).map((t) => t.id));
+  await borrarPorId(todos.filter((t) => t.tag !== TAG_SUENO && t.tag !== TAG_ESTUDIO).map((t) => t.id));
 }
 
 // Si el service worker no pudo guardar el toque, la hora viaja en la dirección (?toque=...). Se lee y se limpia la dirección.

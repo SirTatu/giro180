@@ -13,6 +13,8 @@ export const TAG_PRUEBA = 'giro180-prueba';
 export const URL_AVISOS = './#/vida/avisos';
 export const TAG_SUENO = 'giro180-sueno';
 export const URL_SUENO = './#/vida/sueno';
+export const TAG_ESTUDIO = 'giro180-estudio';
+export const URL_ESTUDIO = './#/estudio/cronometro';
 export const ESPERA_PRUEBA_SEG = 20;
 
 // ---------- diagnóstico ----------
@@ -88,7 +90,7 @@ export function formatoHace(ahoraISO, iso) {
   return seg < 60 ? `hace ${seg} s` : `hace ${formatoDuracion(Math.round(seg / 60))}`;
 }
 
-const etiquetaTag = (tag) => (tag === TAG_PRUEBA ? 'aviso de prueba' : tag === TAG_SUENO ? 'aviso del sueño (pendiente de registrar)' : tag || 'sin etiqueta');
+const etiquetaTag = (tag) => (tag === TAG_PRUEBA ? 'aviso de prueba' : tag === TAG_SUENO ? 'aviso del sueño (pendiente de registrar)' : tag === TAG_ESTUDIO ? 'aviso de estudio (pendiente de registrar)' : tag || 'sin etiqueta');
 
 // Los más recientes primero, hasta max líneas: «07:12:03 · aviso de prueba · hace 2 min».
 export function resumenToques(toques, ahoraISO, max = 5) {
@@ -128,3 +130,28 @@ export function textoAvisoSueno(resultado, tipo) {
 
 // Texto que se suma al mensaje de «Me desperté» (con el botón o desde el aviso) según lo que pasó con el aviso nuevo.
 export const textoAvisoLevantarse = (resultado) => (resultado === 'mostrado' ? ' Actualicé el aviso: tocalo cuando te levantes.' : '');
+
+// ---------- aviso de estudio (hito 4-5) ----------
+// Se muestra al empezar una sesión y queda hasta que lo toques: el toque TERMINA la sesión con la hora exacta del toque (la guarda sw.js).
+// El aviso se actualiza cuando cambia el tramo (pausa, descanso, seguir). El id de la sesión viaja en el aviso para no cerrar otra por error.
+// tramo: el tramo actual de la sesión ({ kind, started_at, ... }) o null.
+export function armarAvisoEstudio(sesion, tramo = null) {
+  const titulo = tramo?.kind === 'pause' ? `En pausa desde ${horaTexto(tramo.started_at)} · ${sesion.subject_name}`
+    : tramo?.kind === 'break' ? `En descanso desde ${horaTexto(tramo.started_at)} · ${sesion.subject_name}`
+      : `Estudiando ${sesion.subject_name} desde ${horaTexto(sesion.started_at)}`;
+  return {
+    titulo,
+    opciones: { body: 'Cuando termines, tocá este aviso para registrar la hora de fin.', tag: TAG_ESTUDIO,
+      icon: 'assets/icons/icon-192.png', requireInteraction: true,
+      data: { tipo: 'estudio-fin', url: URL_ESTUDIO, sesionId: sesion.id, desde: sesion.started_at } }
+  };
+}
+
+export const esToqueDeEstudio = (t) => t?.tag === TAG_ESTUDIO;
+
+// Texto que se suma al mensaje de «Empezar» según lo que pasó con el aviso: mostrado | sin-permiso | no-disponible | error.
+export function textoAvisoEstudio(resultado) {
+  if (resultado === 'mostrado') return ' Dejé un aviso: tocalo cuando termines para registrar la hora de fin.';
+  if (resultado === 'sin-permiso') return ' Para terminar desde un aviso, activá los avisos en Vida → Avisos.';
+  return '';
+}
