@@ -1,11 +1,14 @@
 // Vida → pestaña «Avisos» (hito 4-1b): PRUEBA DE VIABILIDAD de las notificaciones en el celular. Muestra un diagnóstico, deja
 // pedir el permiso, mostrar un aviso de prueba (ahora o con 20 segundos de espera para bloquear el celular) y lista los toques
-// que el service worker guardó con la hora exacta. La lógica pura está en js/core/avisos.js.
+// que el service worker guardó con la hora exacta. La lógica pura está en js/core/avisos.js. Desde el hito 4-6b-1 también activa los avisos push (el
+// servidor avisa aunque el celular esté bloqueado) y pide un push de prueba; la lógica pura está en js/core/push.js.
 import { h } from '../../core/dom.js';
 import { traducirError } from '../../core/gym.js';
 import { horaSegundos } from '../../core/sueno.js';
 import { diagnosticar, puedePedirPermiso, armarAvisoPrueba, resumenToques, ESPERA_PRUEBA_SEG } from '../../core/avisos.js';
+import { ESPERA_PUSH_PRUEBA_SEG, estadoPush, textoPruebaProgramada } from '../../core/push.js';
 import * as T from './toques.js';
+import * as P from './push.js';
 import { cajaError } from '../gym/ui.js';
 
 const ahoraISO = () => new Date().toISOString();
@@ -41,8 +44,10 @@ export function renderAvisos(cont) {
       let errorToques = '', toques = [];
       try { toques = await T.leerToques(); } catch (e) { errorToques = traducirError(e); }
       const entorno = await leerEntorno();
+      let push = { local: false, guardada: false }, errorPush = '';
+      if (entorno.tienePush) { try { push = await P.leerEstadoPush(); } catch (e) { errorPush = traducirError(e); } }
       if (t !== token) return;
-      datos = { entorno, toques, errorToques, deLaDireccion: datos?.deLaDireccion ?? null };
+      datos = { entorno, toques, errorToques, push, errorPush, deLaDireccion: datos?.deLaDireccion ?? null };
       msg.textContent = ''; ok.textContent = mensajeOk;
       pintar();
     } catch (err) {
@@ -88,6 +93,23 @@ export function renderAvisos(cont) {
 
   const borrar = () => accion(() => T.borrarToques(), 'Lista de toques borrada.');
 
+  // ---------- push (celular bloqueado) ----------
+  const activarPush = () => accion(() => P.activarPush(), 'Listo: este dispositivo ya puede recibir avisos push. Probalos con el botón de prueba.');
+  const desactivarPush = () => accion(() => P.desactivarPush(), 'Avisos push desactivados en este dispositivo.');
+  const probarPush = () => accion(() => P.programarPrueba(ESPERA_PUSH_PRUEBA_SEG), () => textoPruebaProgramada(ESPERA_PUSH_PRUEBA_SEG));
+
+  function tarjetaPush(e) {
+    const p = estadoPush({ clave: P.clavePublica(), tienePush: e.tienePush, tieneNotification: e.tieneNotification, permiso: e.permiso, esIOS: e.esIOS, instalada: e.instalada, ...datos.push });
+    return h('div', { class: 'card pad' }, h('strong', {}, 'Avisos con el celular bloqueado (push)'),
+      h('p', { class: 'fila-meta' }, 'Un servidor te manda el aviso aunque el celular esté bloqueado o la app cerrada. Hace falta activarlos una vez en cada dispositivo.'),
+      h('p', {}, p.texto),
+      ...(datos.errorPush ? [h('p', { class: 'error' }, `No se pudo leer el estado: ${datos.errorPush}`)] : []),
+      h('div', { class: 'acciones' },
+        ...(p.puedeActivar ? [h('button', { class: 'btn', type: 'button', onClick: activarPush }, 'Activar avisos con el celular bloqueado')] : []),
+        ...(p.puedeProbar ? [h('button', { class: 'btn btn-sec', type: 'button', onClick: probarPush }, `Push de prueba en ${ESPERA_PUSH_PRUEBA_SEG} segundos`)] : []),
+        ...(p.puedeDesactivar ? [h('button', { class: 'link', type: 'button', onClick: desactivarPush }, 'Desactivar en este dispositivo')] : [])));
+  }
+
   function pintar() {
     const e = datos.entorno;
     const d = diagnosticar(e);
@@ -104,6 +126,7 @@ export function renderAvisos(cont) {
         h('p', {}, d.veredicto.texto),
         h('div', { class: 'acciones' }, ...botones,
           h('button', { class: 'btn btn-sec', type: 'button', onClick: () => cargar() }, 'Actualizar'))),
+      tarjetaPush(e),
       msg, ok,
       h('h2', { class: 'grupo-titulo' }, 'Diagnóstico'),
       ...d.filas.map((f) => h('div', { class: 'fila' },
@@ -127,6 +150,6 @@ export function renderAvisos(cont) {
 
   cont.append(raiz);
   const desdeUrl = T.toqueDeLaDireccion();
-  datos = { entorno: null, toques: [], errorToques: '', deLaDireccion: desdeUrl };
+  datos = { entorno: null, toques: [], errorToques: '', push: { local: false, guardada: false }, errorPush: '', deLaDireccion: desdeUrl };
   return cargar();
 }

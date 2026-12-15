@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Giro 180 — generar claves para los avisos push</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 42rem; margin: 1.5rem auto; padding: 0 1rem; line-height: 1.45; }
+  code, textarea { font-family: ui-monospace, monospace; font-size: .85rem; }
+  textarea { width: 100%; box-sizing: border-box; }
+  button { padding: .6rem 1rem; margin: .3rem .3rem .3rem 0; }
+  .aviso { background: #fff3cd; border: 1px solid #e0c36a; padding: .6rem .8rem; border-radius: .4rem; color: #3b3000; }
+  .ok { color: #0a6b2d; }
+</style>
+</head>
+<body>
+<h1>Claves para los avisos push</h1>
+<p>Esta página genera, <strong>en tu propio navegador y sin mandar nada a ningún lado</strong>, las tres claves que necesitan los avisos con el celular bloqueado. Abrila desde tu computadora (doble clic en el archivo) y seguí la guía <code>GUIA_PUSH.md</code>.</p>
+<p class="aviso"><strong>Importante:</strong> la clave <em>privada</em> y el <em>secreto de la tarea</em> no se comparten con nadie (tampoco conmigo) ni se suben a GitHub: van solo en los secretos de tu Supabase. La clave <em>pública</em> sí va en la app.</p>
+<button id="generar" type="button">Generar claves</button>
+<div id="salida" hidden>
+  <h2>1) Clave pública <small>(va en <code>js/push_config.js</code> y en los secretos como <code>VAPID_PUBLIC_KEY</code>)</small></h2>
+  <textarea id="publica" rows="3" readonly></textarea><br><button type="button" data-copiar="publica">Copiar</button>
+  <h2>2) Clave privada <small>(solo en los secretos, como <code>VAPID_PRIVATE_KEY</code>)</small></h2>
+  <textarea id="privada" rows="2" readonly></textarea><br><button type="button" data-copiar="privada">Copiar</button>
+  <h2>3) Secreto de la tarea <small>(solo en los secretos, como <code>CRON_SECRET</code>, y en <code>cron_push.sql</code>)</small></h2>
+  <textarea id="secreto" rows="2" readonly></textarea><br><button type="button" data-copiar="secreto">Copiar</button>
+  <p id="estado" class="ok" role="status"></p>
+</div>
+<p id="error" role="alert" style="color:#a40000"></p>
+<script>
+  const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  document.getElementById('generar').addEventListener('click', async () => {
+    const error = document.getElementById('error'); error.textContent = '';
+    try {
+      if (!globalThis.crypto?.subtle) throw new Error('Este navegador no permite generar claves. Probá con Chrome, Edge, Firefox o Safari actualizados.');
+      const par = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+      const publica = b64url(await crypto.subtle.exportKey('raw', par.publicKey));
+      const privada = (await crypto.subtle.exportKey('jwk', par.privateKey)).d;
+      const secreto = b64url(crypto.getRandomValues(new Uint8Array(32)));
+      document.getElementById('publica').value = publica;
+      document.getElementById('privada').value = privada;
+      document.getElementById('secreto').value = secreto;
+      document.getElementById('salida').hidden = false;
+      document.getElementById('estado').textContent = 'Listo. Copiá cada valor a donde dice la guía. Si cerrás esta página sin copiarlos, generá unos nuevos (no se guardan).';
+    } catch (e) { error.textContent = String(e?.message ?? e); }
+  });
+  document.querySelectorAll('[data-copiar]').forEach((b) => b.addEventListener('click', async () => {
+    const t = document.getElementById(b.dataset.copiar);
+    try { await navigator.clipboard.writeText(t.value); document.getElementById('estado').textContent = 'Copiado.'; }
+    catch (e) { t.select(); document.getElementById('estado').textContent = 'Seleccioné el texto: copialo con «Copiar» de tu teclado o menú.'; }
+  }));
+</script>
+</body>
+</html>

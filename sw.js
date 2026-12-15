@@ -1,6 +1,6 @@
 // Service Worker de Giro 180
 // Al cambiar archivos de la app, subí el número de VERSION para forzar la actualización.
-const VERSION = 'giro180-v0.33.0';
+const VERSION = 'giro180-v0.34.0';
 const ARCHIVOS = [
   './',
   'index.html',
@@ -10,6 +10,7 @@ const ARCHIVOS = [
   'css/components.css',
   'js/main.js',
   'js/config.js',
+  'js/push_config.js',
   'js/supabase.js',
   'js/auth.js',
   'js/router.js',
@@ -23,6 +24,7 @@ const ARCHIVOS = [
   'js/core/estudio.js',
   'js/core/cronometro.js',
   'js/core/pomodoro.js',
+  'js/core/push.js',
   'js/core/informes.js',
   'js/core/exportar.js',
   'js/core/dom.js',
@@ -66,6 +68,7 @@ const ARCHIVOS = [
   'js/modules/nutri/objetivos.js',
   'js/modules/nutri/botellas.js',
   'js/modules/vida/index.js',
+  'js/modules/vida/push.js',
   'js/modules/estudio/index.js',
   'js/modules/estudio/datos.js',
   'js/modules/estudio/materias.js',
@@ -162,10 +165,30 @@ async function guardarToque(toque) {
   } finally { db.close(); }
 }
 
+// Aviso push (hito 4-6b): llega desde el servidor aunque la app esté cerrada y el celular bloqueado. iOS exige mostrar SIEMPRE un aviso al recibir
+// un push, así que si el contenido viene roto se muestra uno genérico. Tocarlo solo abre la app (no registra un toque ni termina nada).
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch (err) { d = {}; }
+  const texto = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+  const url = typeof d?.url === 'string' && d.url.startsWith('./#/') ? d.url : './#/estudio/cronometro';
+  e.waitUntil(self.registration.showNotification(texto(d?.title, 120) || 'Giro 180', {
+    body: texto(d?.body, 300), tag: texto(d?.tag, 60) || 'giro180-push', icon: 'assets/icons/icon-192.png', data: { tipo: 'push', url }
+  }));
+});
+
 self.addEventListener('notificationclick', (e) => {
   const iso = new Date().toISOString();                 // la hora se toma en el instante del toque, antes de cualquier otra cosa
   const n = e.notification;
   n.close();
+  if (n.data?.tipo === 'push') {                         // aviso del servidor: solo abrir la app en su pantalla
+    e.waitUntil((async () => {
+      const ventanas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      if (ventanas.length) { try { await ventanas[0].focus(); return; } catch (err) { /* si no se puede enfocar, se abre otra */ } }
+      await self.clients.openWindow(typeof n.data.url === 'string' && n.data.url.startsWith('./#/') ? n.data.url : './#/estudio/cronometro');
+    })());
+    return;
+  }
   e.waitUntil((async () => {
     const datos = n.data ?? null;
     const toque = { iso, tag: n.tag || null, accion: e.action || null, datos };

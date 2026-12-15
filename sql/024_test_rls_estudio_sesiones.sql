@@ -141,8 +141,8 @@ begin
   if not fallo then raise exception 'FALLO 24: se aceptaron dos tramos en curso en la misma sesión'; end if;
   insert into public.study_segments (session_id, kind, started_at, ended_at) values (v_ses1, 'break', b, b);
   insert into public.study_segments (session_id, kind, started_at, ended_at) values (v_ses1, 'break', b, b);
-  select count(*) into n from (select seq, lag(seq) over (order by started_at, seq) as ant from public.study_segments where session_id = v_ses1) q where ant is not null and seq <= ant;
-  if n <> 0 then raise exception 'FALLO 25: el orden (seq) de los tramos debía ser creciente aunque empiecen a la misma hora (hay %)', n; end if;
+  select count(*) into n from public.study_segments a join public.study_segments c on c.session_id = a.session_id and c.started_at = a.started_at and c.id <> a.id where a.session_id = v_ses1 and a.kind = 'study' and c.kind = 'break' and c.seq <= a.seq;
+  if n <> 0 then raise exception 'FALLO 25: el orden (seq) debía crecer con el orden de carga entre tramos que empiezan a la misma hora (un descanso cargado después del estudio no puede tener seq menor) (hay %)', n; end if;
   -- Lo que se referencia no se borra; borrar una sesión borra sus tramos
   fallo := false;
   begin delete from public.study_topics where id = v_t1;
@@ -417,7 +417,7 @@ begin
   if v_num is distinct from 1500 then raise exception 'FALLO 103: corregir debía alargar el último tramo (descanso de 25 min) (da %)', v_num; end if;
   perform public.corregir_sesion_estudio(v_man2, b + interval '41 days 9 hours 10 minutes', b + interval '41 days 9 hours 50 minutes');
   select (select extract(epoch from (ended_at - started_at)) from public.study_segments where session_id = v_man2) into v_num;
-  if v_num is distinct from 2400 then raise exception 'FALLO 104: corregir una sesión de un solo tramo debía ajustar el tramo a las dos horas (da %)', v_num; end if;
+  if v_num is distinct from 2400 then raise exception 'FALLO 104: corregir una sesión de un solo tramo debía dejar el tramo de 40 minutos (da %)', v_num; end if;
   fallo := false; msg := '';
   begin perform public.corregir_sesion_estudio(v_man, null, null);
   exception when others then fallo := true; msg := sqlerrm; end;

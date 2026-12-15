@@ -10,10 +10,11 @@ import { leerToques, borrarToques } from '../js/modules/vida/toques.js';
 const codigo = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
 
 function cargarSW({ ventanas = [], idb = crearIDB(), retrasoVentanas = 0 } = {}) {
-  const oyentes = {}; const abiertas = []; const cacheado = []; const registro = { matchAllEn: null };
+  const oyentes = {}; const abiertas = []; const cacheado = []; const registro = { matchAllEn: null, mostradas: [] };
   const self = {
     addEventListener: (ev, fn) => { (oyentes[ev] ??= []).push(fn); },
     skipWaiting() { registro.saltado = true; },
+    registration: { showNotification: async (titulo, opciones) => { registro.mostradas.push([titulo, opciones]); } },
     location: { origin: 'https://usuario.github.io' },
     clients: {
       matchAll: async () => { registro.matchAllEn = Date.now(); if (retrasoVentanas) await new Promise((r) => setTimeout(r, retrasoVentanas)); return ventanas; },
@@ -38,7 +39,7 @@ const ventana = ({ falla = false } = {}) => { const v = { mensajes: [], enfocada
 
 test('los manejadores de siempre siguen y el de toque se suma', () => {
   const sw = cargarSW();
-  assert.deepEqual(Object.keys(sw.oyentes).sort(), ['activate', 'fetch', 'install', 'notificationclick']);
+  assert.deepEqual(Object.keys(sw.oyentes).sort(), ['activate', 'fetch', 'install', 'notificationclick', 'push']);
   assert.equal(sw.oyentes.notificationclick.length, 1);
 });
 
@@ -134,4 +135,62 @@ test('el toque del aviso del sueño: se guarda con el id del registro y abre Vid
   const fila = sw.idb.filas()[0];
   assert.equal(fila.tag, 'giro180-sueno'); assert.deepEqual(fila.datos, data);
   assert.ok(Date.parse(fila.iso) >= t.antes && Date.parse(fila.iso) <= t.despues);
+});
+
+// ---------- aviso push (hito 4-6b): llega del servidor con el celular bloqueado ----------
+async function recibirPush(sw, data) {
+  let espera;
+  const ev = { data, waitUntil(p) { espera = p; } };
+  sw.oyentes.push[0](ev);
+  assert.ok(espera, 'el push tiene que pasar su trabajo a waitUntil (si no, iOS lo descarta)');
+  await espera;
+}
+const conJson = (obj) => ({ json: () => obj });
+const plano = (x) => JSON.parse(JSON.stringify(x));          // los objetos creados dentro del contexto aislado no son «iguales» por referencia
+
+test('push: muestra el aviso con título, texto, etiqueta, ícono y la dirección a abrir', async () => {
+  const sw = cargarSW();
+  await recibirPush(sw, conJson({ title: 'Terminó el foco', body: 'Descanso de 5 min', tag: 'giro180-pomodoro', url: './#/estudio/cronometro' }));
+  assert.equal(sw.registro.mostradas.length, 1);
+  const [titulo, o] = sw.registro.mostradas[0];
+  assert.equal(titulo, 'Terminó el foco');
+  assert.deepEqual([o.body, o.tag, o.icon], ['Descanso de 5 min', 'giro180-pomodoro', 'assets/icons/icon-192.png']);
+  assert.deepEqual(plano(o.data), { tipo: 'push', url: './#/estudio/cronometro' });
+});
+
+test('push: si el contenido viene roto o vacío igual muestra un aviso (iOS lo exige)', async () => {
+  for (const data of [undefined, null, { json: () => { throw new Error('no es JSON'); } }, conJson({}), conJson(null), conJson({ title: 5, body: [], tag: {}, url: 7 })]) {
+    const sw = cargarSW();
+    await recibirPush(sw, data);
+    assert.equal(sw.registro.mostradas.length, 1);
+    const [titulo, o] = sw.registro.mostradas[0];
+    assert.equal(titulo, 'Giro 180'); assert.equal(o.body, ''); assert.equal(o.tag, 'giro180-push');
+    assert.deepEqual(plano(o.data), { tipo: 'push', url: './#/estudio/cronometro' });
+  }
+});
+
+test('push: una dirección que no es de la app se reemplaza y los textos largos se recortan', async () => {
+  const sw = cargarSW();
+  await recibirPush(sw, conJson({ title: 'T'.repeat(200), body: 'B'.repeat(500), tag: 'G'.repeat(100), url: 'https://malo.example' }));
+  const [titulo, o] = sw.registro.mostradas[0];
+  assert.equal(titulo.length, 120); assert.equal(o.body.length, 300); assert.equal(o.tag.length, 60);
+  assert.equal(o.data.url, './#/estudio/cronometro');
+  const sw2 = cargarSW();
+  await recibirPush(sw2, conJson({ title: 'x', url: './#/vida/avisos' }));
+  assert.equal(sw2.registro.mostradas[0][1].data.url, './#/vida/avisos');
+});
+
+test('tocar un aviso push: solo abre la app; no guarda un toque ni avisa a la ventana (no termina nada)', async () => {
+  const v = ventana(); const sw = cargarSW({ ventanas: [v] });
+  const t = await tocar(sw, { tag: 'giro180-pomodoro', data: { tipo: 'push', url: './#/estudio/cronometro' } });
+  assert.equal(t.cerrada, true); assert.equal(sw.idb.filas().length, 0); assert.deepEqual(v.mensajes, []); assert.equal(v.enfocada, true);
+  const sin = cargarSW();
+  await tocar(sin, { tag: 'giro180-pomodoro', data: { tipo: 'push', url: './#/estudio/cronometro' } });
+  assert.deepEqual(sin.abiertas, ['./#/estudio/cronometro']); assert.equal(sin.idb.filas().length, 0);
+  const mala = cargarSW();
+  await tocar(mala, { tag: 'x', data: { tipo: 'push', url: 'https://malo.example' } });
+  assert.deepEqual(mala.abiertas, ['./#/estudio/cronometro']);
+  const rota = ventana({ falla: true }); const sw3 = cargarSW({ ventanas: [rota] });
+  await tocar(sw3, { tag: 'x', data: { tipo: 'push', url: './#/vida/avisos' } });
+  assert.deepEqual(sw3.abiertas, ['./#/vida/avisos'], 'si no se puede enfocar la ventana, se abre otra');
 });
