@@ -11,8 +11,8 @@ select cron.schedule(
   '* * * * *',
   $cron$
   select net.http_post(
-    url := 'PEGAR-AQUI-LA-URL-DE-LA-FUNCION',
-    headers := jsonb_build_object('content-type', 'application/json', 'x-cron-secret', 'PEGAR-AQUI-EL-CRON_SECRET'),
+    url := 'https://diuabbzvmzkfnszntykw.supabase.co/functions/v1/enviar-push',
+    headers := jsonb_build_object('content-type', 'application/json', 'x-cron-secret', 's9klMIBBgaDNGTk6jH8RtR9ByPylChvpEQnv8NoiUXs'),
     body := '{}'::jsonb
   )
   where exists (select 1 from public.push_jobs where sent_at is null and fire_at <= now() and attempts < 5);
