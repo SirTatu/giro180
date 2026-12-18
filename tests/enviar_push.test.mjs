@@ -12,11 +12,12 @@ const { procesar, iguales, CADUCIDAD_MS, MAX_INTENTOS } = await import(join(dir,
 
 const AHORA = new Date('2026-03-10T13:00:00.000Z');
 const job = (id, minutosAtras, extra = {}) => ({ id, user_id: 'u1', title: 'T' + id, body: 'B', tag: 'g', url: './#/estudio/cronometro', fire_at: new Date(AHORA.getTime() - minutosAtras * 60000).toISOString(), attempts: 0, ...extra });
-function armar({ jobs, subs = { u1: [{ id: 's1', endpoint: 'https://e/1', p256dh: 'p', auth: 'a' }] }, reclamos = {}, envio = () => {} }) {
+function armar({ jobs, terminadas = [], subs = { u1: [{ id: 's1', endpoint: 'https://e/1', p256dh: 'p', auth: 'a' }] }, reclamos = {}, envio = () => {} }) {
   const log = [];
   const deps = {
     ahora: AHORA,
     leerPendientes: async () => jobs,
+    sesionTerminada: async (id) => { log.push(['sesion', id]); return terminadas.includes(id); },
     reclamar: async (j) => { log.push(['reclamar', j.id]); return reclamos[j.id] ?? true; },
     leerSuscripciones: async (u) => { log.push(['subs', u]); return subs[u] ?? []; },
     enviar: async (s, payload) => { log.push(['enviar', s.id, JSON.parse(payload)]); return envio(s); },
@@ -33,7 +34,7 @@ test('constantes: caduca a los 10 minutos y se intenta hasta 5 veces', () => { a
 
 test('un aviso vencido se manda con su contenido, se marca enviado y se anota que la suscripción funciona', async () => {
   const { deps, log } = armar({ jobs: [job('j1', 1)] });
-  assert.deepEqual(await procesar(deps), { enviados: 1, caducados: 0, sinSuscripciones: 0, fallidos: 0, omitidos: 0 });
+  assert.deepEqual(await procesar(deps), { enviados: 1, caducados: 0, sesionesTerminadas: 0, sinSuscripciones: 0, fallidos: 0, omitidos: 0 });
   assert.deepEqual(acciones(log), ['reclamar:j1', 'subs:u1', 'enviar:s1', 'ok:s1', 'enviado:j1']);
   assert.deepEqual(log[2][2], { title: 'Tj1', body: 'B', tag: 'g', url: './#/estudio/cronometro' });
   assert.equal(log.at(-1)[2], null);
@@ -50,7 +51,7 @@ test('un aviso con más de 10 minutos de demora se descarta sin mandarlo; justo 
 
 test('si otra corrida ya reclamó el aviso, no se manda dos veces', async () => {
   const { deps, log } = armar({ jobs: [job('j1', 1)], reclamos: { j1: false } });
-  assert.deepEqual(await procesar(deps), { enviados: 0, caducados: 0, sinSuscripciones: 0, fallidos: 0, omitidos: 1 });
+  assert.deepEqual(await procesar(deps), { enviados: 0, caducados: 0, sesionesTerminadas: 0, sinSuscripciones: 0, fallidos: 0, omitidos: 1 });
   assert.deepEqual(acciones(log), ['reclamar:j1']);
 });
 
@@ -93,7 +94,7 @@ test('varios avisos en orden; uno que falla no frena a los demás', async () => 
   const r = await procesar(deps);
   assert.deepEqual([r.enviados, r.fallidos], [2, 1]);
   assert.deepEqual(log.filter((x) => x[0] === 'reclamar').map((x) => x[1]), ['a', 'b', 'c']);
-  assert.deepEqual(await procesar(armar({ jobs: [] }).deps), { enviados: 0, caducados: 0, sinSuscripciones: 0, fallidos: 0, omitidos: 0 });
+  assert.deepEqual(await procesar(armar({ jobs: [] }).deps), { enviados: 0, caducados: 0, sesionesTerminadas: 0, sinSuscripciones: 0, fallidos: 0, omitidos: 0 });
 });
 
 test('comparar el secreto: iguales, de otra longitud, distintos o que no son texto', () => {
@@ -131,4 +132,15 @@ test('cron_push.sql: llama a la función cada minuto solo si hay avisos vencidos
   assert.match(sql, /where exists \(select 1 from public\.push_jobs where sent_at is null and fire_at <= now\(\) and attempts < 5\)/);
   assert.match(sql, /PEGAR-AQUI-LA-URL-DE-LA-FUNCION/); assert.match(sql, /PEGAR-AQUI-EL-CRON_SECRET/);
   assert.match(sql, /'x-cron-secret'/);
+});
+
+test('un aviso de una sesión que ya terminó no se manda (por ejemplo, la terminaste tocando el aviso con la app cerrada)', async () => {
+  const { deps, log } = armar({ jobs: [job('j1', 1, { session_id: 's9' }), job('j2', 1, { session_id: 's8' }), job('j3', 1)], terminadas: ['s9'] });
+  const r = await procesar(deps);
+  assert.deepEqual([r.sesionesTerminadas, r.enviados], [1, 2]);
+  assert.deepEqual(log.find((x) => x[0] === 'enviado' && x[1] === 'j1'), ['enviado', 'j1', 'la sesión ya terminó']);
+  assert.ok(!log.some((x) => x[0] === 'reclamar' && x[1] === 'j1'), 'ni siquiera se reclama');
+  assert.deepEqual(log.filter((x) => x[0] === 'sesion').map((x) => x[1]), ['s9', 's8'], 'los avisos sin sesión (la prueba) no consultan ninguna sesión');
+  assert.ok(log.some((x) => x[0] === 'enviar' && x[1] === 's1'));
+  assert.match(fuente, /f\.length === 0 \|\| f\[0\]\.ended_at !== null/, 'una sesión borrada también cuenta como terminada');
 });

@@ -12,10 +12,10 @@ export const CADUCIDAD_MS = 10 * 60 * 1000;
 export const MAX_INTENTOS = 5;
 export const LIMITE_POR_CORRIDA = 50;
 
-// deps: { ahora (Date), leerPendientes(), reclamar(job), leerSuscripciones(userId), enviar(sub, payload), marcarEnviado(id, error),
+// deps: { ahora (Date), leerPendientes(), sesionTerminada(sessionId), reclamar(job), leerSuscripciones(userId), enviar(sub, payload), marcarEnviado(id, error),
 //         marcarFallo(id, error), borrarSuscripcion(id), tocarSuscripcion(id) }
 export async function procesar(deps) {
-  const r = { enviados: 0, caducados: 0, sinSuscripciones: 0, fallidos: 0, omitidos: 0 };
+  const r = { enviados: 0, caducados: 0, sesionesTerminadas: 0, sinSuscripciones: 0, fallidos: 0, omitidos: 0 };
   const ahoraMs = deps.ahora.getTime();
   const pendientes = await deps.leerPendientes();
   for (const job of pendientes) {
@@ -23,6 +23,8 @@ export async function procesar(deps) {
       await deps.marcarEnviado(job.id, 'caducado: se iba a mandar con más de 10 minutos de demora');
       r.caducados++; continue;
     }
+    // un aviso de una sesión de estudio que ya terminó (o se borró) no sirve: por ejemplo, la terminaste tocando el aviso con la app cerrada
+    if (job.session_id && (await deps.sesionTerminada(job.session_id))) { await deps.marcarEnviado(job.id, 'la sesión ya terminó'); r.sesionesTerminadas++; continue; }
     if (!(await deps.reclamar(job))) { r.omitidos++; continue; }
     const subs = await deps.leerSuscripciones(job.user_id);
     if (!subs.length) { await deps.marcarEnviado(job.id, 'sin suscripciones'); r.sinSuscripciones++; continue; }
@@ -73,6 +75,7 @@ if (typeof Deno !== 'undefined' && Deno.serve) {
         leerPendientes: () => db.from('push_jobs').select('*').is('sent_at', null).lte('fire_at', ahora.toISOString()).lt('attempts', MAX_INTENTOS)
           .order('fire_at', { ascending: true }).limit(LIMITE_POR_CORRIDA).then(ok),
         reclamar: (job) => db.from('push_jobs').update({ attempts: job.attempts + 1 }).eq('id', job.id).is('sent_at', null).eq('attempts', job.attempts).select('id').then(ok).then((f) => f.length === 1),
+        sesionTerminada: (id) => db.from('study_sessions').select('ended_at').eq('id', id).limit(1).then(ok).then((f) => f.length === 0 || f[0].ended_at !== null),
         leerSuscripciones: (userId) => db.from('push_subscriptions').select('*').eq('user_id', userId).then(ok),
         enviar: (sub, payload) => webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload, { TTL: 600, urgency: 'high' }),
         marcarEnviado: (id, error) => db.from('push_jobs').update({ sent_at: new Date().toISOString(), error }).eq('id', id).then(ok),

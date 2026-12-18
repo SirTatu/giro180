@@ -1,6 +1,6 @@
 // Service Worker de Giro 180
 // Al cambiar archivos de la app, subí el número de VERSION para forzar la actualización.
-const VERSION = 'giro180-v0.34.0';
+const VERSION = 'giro180-v0.35.0';
 const ARCHIVOS = [
   './',
   'index.html',
@@ -24,6 +24,7 @@ const ARCHIVOS = [
   'js/core/estudio.js',
   'js/core/cronometro.js',
   'js/core/pomodoro.js',
+  'js/core/pomodoro_push.js',
   'js/core/push.js',
   'js/core/informes.js',
   'js/core/exportar.js',

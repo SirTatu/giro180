@@ -100,13 +100,13 @@ test('los scripts de prueba mantienen el marcador del UID y cubren cada tabla nu
 
 // Cada migración nueva (005 en adelante) debe traer su script de prueba de seguridad (006, 008, ...): cubre cada tabla
 // creada, tiene el marcador del UID (nunca el UID real) y sus mensajes FALLO van de 1 a N sin saltos ni repetidos.
-for (const [nueva, prueba] of [['005_agua.sql', '006_test_rls_agua.sql'], ['007_alimentos.sql', '008_test_rls_alimentos.sql'], ['009_excedido.sql', '010_test_rls_excedido.sql'], ['011_sueno.sql', '012_test_rls_sueno.sql'], ['013_sueno_detalle.sql', '014_test_rls_sueno_detalle.sql'], ['015_sociales.sql', '016_test_rls_sociales.sql'], ['017_personas_grupos.sql', '018_test_rls_personas_grupos.sql'], ['019_sueno_excepciones.sql', '020_test_rls_sueno_excepciones.sql'], ['021_estudio_materias.sql', '022_test_rls_estudio_materias.sql'], ['023_estudio_sesiones.sql', '024_test_rls_estudio_sesiones.sql'], ['025_estudio_pomodoro.sql', '026_test_rls_estudio_pomodoro.sql'], ['027_push.sql', '028_test_rls_push.sql']]) {
+for (const [nueva, prueba] of [['005_agua.sql', '006_test_rls_agua.sql'], ['007_alimentos.sql', '008_test_rls_alimentos.sql'], ['009_excedido.sql', '010_test_rls_excedido.sql'], ['011_sueno.sql', '012_test_rls_sueno.sql'], ['013_sueno_detalle.sql', '014_test_rls_sueno_detalle.sql'], ['015_sociales.sql', '016_test_rls_sociales.sql'], ['017_personas_grupos.sql', '018_test_rls_personas_grupos.sql'], ['019_sueno_excepciones.sql', '020_test_rls_sueno_excepciones.sql'], ['021_estudio_materias.sql', '022_test_rls_estudio_materias.sql'], ['023_estudio_sesiones.sql', '024_test_rls_estudio_sesiones.sql'], ['025_estudio_pomodoro.sql', '026_test_rls_estudio_pomodoro.sql'], ['027_push.sql', '028_test_rls_push.sql'], ['029_push_pomodoro.sql', '030_test_rls_push_pomodoro.sql']]) {
   test(`${nueva}: su prueba ${prueba} cubre cada tabla, usa el marcador del UID y FALLO 1..N`, () => {
     assert.ok(crudo[nueva] && crudo[prueba], 'faltan archivos');
     assert.match(crudo[prueba], /yo uuid := 'PEGAR-AQUI-TU-USER-UID'::uuid;/);
     assert.ok(!/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'::uuid/.test(crudo[prueba]), 'no debe haber un UID real');
     const tablas = [...new Set([...crudo[nueva].matchAll(/(?:create|alter) table(?: if not exists)? public\.(\w+)/gi)].map((m) => m[1]))];   // creadas o modificadas
-    assert.ok(tablas.length > 0);
+    assert.ok(tablas.length > 0 || /create or replace function/.test(crudo[nueva]), 'la migración debe crear o modificar tablas, o al menos crear funciones');
     for (const t of tablas) assert.match(crudo[prueba], new RegExp(`public\\.${t}\\b`), `${prueba} no prueba la tabla ${t}`);
     const nums = [...crudo[prueba].matchAll(/'FALLO (\d+):/g)].map((m) => Number(m[1]));
     assert.deepEqual(nums, Array.from({ length: nums.length }, (_, k) => k + 1), 'los números de FALLO deben ser 1..N sin repetir');
@@ -376,4 +376,30 @@ test('028: prueba tablas, funciones, un ajeno y el acceso anónimo, sin tocar tu
   assert.match(sql, /tenés una sesión de estudio en curso/);
   assert.ok(!/delete from public\.push_subscriptions where user_id = yo;/.test(sql), 'no borra todas tus suscripciones');
   assert.match(sql, /delete from public\.push_subscriptions where user_id = yo and endpoint like 'https:\/\/zz-prueba\.example\/%';/);
+});
+
+test('029: solo crea la función que reemplaza los avisos pendientes del pomodoro de una sesión (atómica, segura, sin tocar datos)', () => {
+  const sql = crudo['029_push_pomodoro.sql'].replace(/--.*$/gm, '');
+  assert.ok(!/\bcreate table\b|\balter table\b|\bdrop\b|\btruncate\b/i.test(sql), 'no crea ni cambia tablas');
+  assert.deepEqual([...sql.matchAll(/create or replace function public\.(\w+)\(/g)].map((m) => m[1]), ['reprogramar_avisos_pomodoro']);
+  assert.match(sql, /security invoker\s+set search_path = ''/);
+  assert.match(sql, /revoke all on function public\.reprogramar_avisos_pomodoro\(uuid, jsonb\) from public, anon, authenticated;/);
+  assert.match(sql, /grant execute on function public\.reprogramar_avisos_pomodoro\(uuid, jsonb\) to authenticated;/);
+  assert.match(sql, /delete from public\.push_jobs where session_id = p_session_id and kind = 'pomodoro' and sent_at is null;/, 'solo borra pendientes de pomodoro de esa sesión');
+  assert.match(sql, /jsonb_array_length\(p_avisos\) > 30 then/);
+  assert.match(sql, /v_at < now\(\) - interval '1 minute' or v_at > now\(\) \+ interval '13 hours'/);
+  assert.match(sql, /length\(v_title\) not between 1 and 120/);
+  assert.match(sql, /length\(v_body\) > 300/);
+  assert.match(sql, /ended_at is null;\s+if not found then raise exception 'La sesión no existe o ya terminó\.'/);
+});
+
+test('030: prueba la función, un ajeno y el acceso anónimo, sin tocar tus avisos reales', () => {
+  const sql = crudo['030_test_rls_push_pomodoro.sql'];
+  assert.match(sql, /el acceso anónimo pudo ejecutar reprogramar_avisos_pomodoro/);
+  assert.match(sql, /un ajeno pudo programar avisos en una sesión mía/);
+  assert.match(sql, /un reemplazo rechazado debía dejar intacto el pendiente anterior/);
+  assert.match(sql, /un aviso ya enviado debía conservarse/);
+  assert.match(sql, /tenés una sesión de estudio en curso/);
+  assert.ok(!/delete from public\.push_jobs where user_id = yo;/.test(sql), 'no borra todos tus avisos');
+  assert.match(sql, /delete from public\.push_jobs where user_id = yo and title like 'zz-prueba-%';/);
 });

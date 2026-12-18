@@ -66,3 +66,7 @@ export const guardarConfigPomodoro = (c) => supabase.rpc('guardar_config_pomodor
 // Empieza una sesión de pomodoro: igual que iniciar, y el plan queda guardado en la sesión (una foto de la configuración de ese momento).
 export const iniciarPomodoro = ({ subject_id, topic_id, subtopic_id, at }, plan) =>
   supabase.rpc('iniciar_pomodoro', { p_subject_id: subject_id, p_topic_id: topic_id, p_subtopic_id: subtopic_id, p_at: at, p_plan: plan }).then(ok);
+
+// Reemplaza los avisos push pendientes del pomodoro de una sesión por los que se pasan ([{ at, title, body }]); con una lista vacía solo los cancela.
+export const reprogramarAvisosPomodoro = (sesionId, avisos) =>
+  supabase.rpc('reprogramar_avisos_pomodoro', { p_session_id: sesionId, p_avisos: avisos.map((a) => ({ at: a.at, title: a.title, body: a.body })) }).then(ok);

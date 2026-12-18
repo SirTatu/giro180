@@ -16,6 +16,8 @@ import {
 import * as E from './datos.js';
 import * as D from './datos_sesiones.js';
 import * as T from '../vida/toques.js';
+import * as P from '../vida/push.js';
+import { avisosPomodoro, firmaAvisos } from '../../core/pomodoro_push.js';
 import { cajaError } from '../gym/ui.js';
 import { mostrarAvisoEstudio, cerrarAvisoEstudio } from './aviso_estudio.js';
 import {
@@ -53,6 +55,9 @@ export function renderCronometro(cont, ctx, extra = {}) {
   let reloj = null;                                       // el intervalo que mueve el cronómetro (uno solo)
   let verConfig = false;                                  // la tarjeta de configuración del pomodoro está abierta
   let ultimoAuto = 0;                                     // última vez que se intentó un cambio automático de fase (para no insistir cada segundo)
+  let ultimaFirmaPush = '';                               // avisos push que ya se mandaron a la base (para no repetirlos si nada cambió)
+  let ultimaSesionPush = null;                            // sesión a la que se le programaron avisos push
+  let notaPush = '';                                      // estado de los avisos push del pomodoro para mostrar en la tarjeta
   let avisadaManual = '';                                 // fase manual ya avisada con sonido (una sola vez)
   const borrador = { materiaId: '', temaId: '', subtemaId: '', sesion: null, finVencida: '', pomodoro: false, config: null };   // lo elegido sobrevive a un redibujado
   let refs = null;                                        // textos del cronómetro que se actualizan cada segundo
@@ -102,6 +107,33 @@ export function renderCronometro(cont, ctx, extra = {}) {
     return hechos.length || error ? { hechos, error, mensaje: hechos.map(mensajePaso).join(' ') } : null;
   }
 
+  // Avisos push del pomodoro (hito 4-6b-2): si este dispositivo tiene los avisos push activados, se le pide al servidor que avise cuando termine cada fase
+  // aunque el celular esté bloqueado. Cada cambio vuelve a calcular y REEMPLAZA los pendientes (pausa = se cancelan). Nunca rompe la pantalla.
+  async function sincronizarAvisosPush(d) {
+    notaPush = '';
+    if (ultimaSesionPush && (!d.abierta || d.abierta.id !== ultimaSesionPush)) {          // la sesión terminó o se descartó: se cancelan sus pendientes
+      const vieja = ultimaSesionPush; ultimaSesionPush = null; ultimaFirmaPush = '';
+      try { await D.reprogramarAvisosPomodoro(vieja, []); } catch (e) { /* si no se pudo, el servidor ignora los avisos de una sesión terminada */ }
+    }
+    const plan = planDeSesion(d.abierta);
+    if (!d.abierta || !plan) return;
+    let estado = null;
+    try { estado = await P.leerEstadoPush(); } catch (e) { estado = null; }
+    if (!(estado?.local && estado?.guardada && globalThis.Notification?.permission === 'granted')) { notaPush = 'inactivo'; return; }
+    const avisos = avisosPomodoro(plan, d.abierta, d.tramosAbierta, ahoraISO());
+    const firma = firmaAvisos(d.abierta.id, avisos);
+    if (firma === ultimaFirmaPush) { notaPush = `ok:${avisos.length}`; return; }
+    try { await D.reprogramarAvisosPomodoro(d.abierta.id, avisos); ultimaSesionPush = d.abierta.id; ultimaFirmaPush = firma; notaPush = `ok:${avisos.length}`; }
+    catch (e) { const t = traducirError(e); notaPush = `error:${/failed to fetch|load failed|networkerror/i.test(t) ? 'sin conexión' : t}`; }
+  }
+
+  function textoNotaPush() {
+    if (notaPush === 'inactivo') return 'Avisos push: no están activados en este dispositivo (se activan en Vida → Avisos). Con el celular bloqueado no va a avisar.';
+    if (notaPush.startsWith('error:')) return `Avisos push: no se pudieron programar (${notaPush.slice(6)}). Se reintenta al volver a esta pantalla.`;
+    if (notaPush.startsWith('ok:')) { const n = Number(notaPush.slice(3)); return n ? `Avisos push: activos, te avisa aunque el celular esté bloqueado (${n} ${n === 1 ? 'aviso programado' : 'avisos programados'}).` : 'Avisos push: activos (por ahora no hay ningún fin de fase que programar).'; }
+    return '';
+  }
+
   async function cargarUno(f, mensajeOk) {
     const t = ++token;
     try {
@@ -119,6 +151,7 @@ export function renderCronometro(cont, ctx, extra = {}) {
       }
       if (t !== token) return;
       fecha = destino; datos = d; msg.textContent = [errorToque, errorFase].filter(Boolean).join(' '); ok.textContent = [deToque, deFase, mensajeOk].filter(Boolean).join(' ');
+      await sincronizarAvisosPush(d);
       if (deFase && datos.abierta) actualizarAviso();
       if (!d.abierta) cerrarAvisoEstudio();               // no dejar un aviso viejo si la sesión ya terminó (se cerró con el botón, por ejemplo)
       pintar();
@@ -264,7 +297,7 @@ export function renderCronometro(cont, ctx, extra = {}) {
     return h('div', { class: 'card form' }, h('strong', {}, `${a.subject_name} · desde las ${horaTexto(a.started_at)}`),
       h('div', { class: 'fila-meta' }, 'Tiempo neto (solo estudio)'), neto,
       h('div', { class: 'fila-meta' }, 'Tiempo bruto (con pausas y descansos): ', bruto),
-      ...(plan ? [h('div', { class: 'fila-meta' }, `Pomodoro: ${textoConfig(plan)}`)] : []),
+      ...(plan ? [h('div', { class: 'fila-meta' }, `Pomodoro: ${textoConfig(plan)}`), ...(textoNotaPush() ? [h('div', { class: 'fila-meta' }, textoNotaPush())] : [])] : []),
       estado, aviso,
       ...selectoresTema(a.subject_id, borrador.sesion, ' de la sesión'),
       h('div', { class: 'acciones' },
